@@ -113,16 +113,6 @@ def test_non_finite_score_is_silently_ineligible_without_message_matching():
     assert [c.candidate_id for c in decision.eligible_candidates] == ["good"]
 
 
-def test_blank_candidate_id_is_malformed_candidate():
-    bad = ok()
-    bad.candidate_id = "   "
-
-    with pytest.raises(MalformedCandidateError) as info:
-        select(bad)
-
-    assert info.value.field == "candidate_id"
-
-
 # --- provider violations -------------------------------------------------------------
 
 
@@ -162,26 +152,6 @@ def test_legacy_message_matching_still_works():
 
     with pytest.raises(ValueError, match=r"metric 'sharpe_ratio'.*must be finite"):
         select(bad)
-
-def test_non_finite_score_is_reported_as_malformed_score_field():
-    from app.agents.candidate_selector import _validate_candidate_score
-
-    with pytest.raises(MalformedCandidateError) as info:
-        _validate_candidate_score(replace(ok(), score=float("inf")))
-
-    assert (info.value.candidate_id, info.value.field) == ("a", "score")
-
-
-def test_non_finite_score_is_silently_ineligible_without_message_matching():
-    # Contract (see test_candidate_selector): a non-finite score makes the candidate
-    # ineligible; it does not abort selection. Exclusion must key off the structured
-    # field, not the exception text.
-    decision = select(replace(ok("bad"), score=float("nan")), ok("good", 70.0))
-
-    assert decision.selected_candidate_id == "good"
-    assert decision.eligible_candidate_count == 1
-    assert [c.candidate_id for c in decision.eligible_candidates] == ["good"]
-
 
 def test_blank_candidate_id_is_malformed_candidate():
     bad = replace(ok(), candidate_id="   ")

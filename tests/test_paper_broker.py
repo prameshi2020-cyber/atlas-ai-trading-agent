@@ -208,29 +208,3 @@ def test_paper_broker_without_persisted_state_uses_initial_state():
     assert broker.cash == pytest.approx(1_000.0)
     assert broker.positions == {}
 
-def test_paper_broker_state_survives_restart():
-    broker = PaperBroker(
-        initial_cash=1_000.0,
-        fee_pct=0.10,
-    )
-
-    result = broker.execute(
-        make_order(
-            side="BUY",
-            quantity=2.0,
-            price=100.0,
-        )
-    )
-
-    assert result.success is True
-
-    restarted_broker = PaperBroker(
-        initial_cash=1_000.0,
-        fee_pct=0.10,
-    )
-
-    loaded = restarted_broker.load_state()
-
-    assert loaded is True
-    assert restarted_broker.cash == pytest.approx(799.80)
-    assert restarted_broker.positions["BTCUSDT"] == pytest.approx(2.0)

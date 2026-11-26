@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import math
+from datetime import datetime
 
 from app.database.models import (
     initialize_paper_broker_database,
+    load_broker_order,
     load_paper_broker_state,
     save_paper_broker_state,
 )
@@ -53,10 +55,49 @@ class PaperBroker:
         self.positions: dict[str, float] = {}
         initialize_paper_broker_database()
 
+    def _replay(self, order: OrderRequest) -> ExecutionResult | None:
+        """
+        Idempotency: if `order.order_id` was already processed, return the
+        recorded outcome and apply NOTHING. The ledger row is written in
+        the same transaction as the cash/position update, so a row's
+        existence proves the broker applied the order.
+        """
+        if order.order_id is None:
+            return None
+
+        recorded = load_broker_order(order.order_id)
+
+        if recorded is None:
+            return None
+
+        filled = recorded["status"] == "FILLED"
+
+        return ExecutionResult(
+            success=filled,
+            symbol=recorded["symbol"],
+            side=recorded["side"],
+            quantity=recorded["quantity"],
+            execution_price=recorded["price"],
+            fee=recorded["fee"],
+            timestamp=datetime.fromisoformat(recorded["timestamp"]),
+            reason=(
+                "order already processed (idempotent replay)"
+                if filled
+                else "order was previously reversed"
+            ),
+            order_id=order.order_id,
+            replayed=True,
+        )
+
     def execute(
         self,
         order: OrderRequest,
     ) -> ExecutionResult:
+
+        replay = self._replay(order)
+
+        if replay is not None:
+            return replay
 
         if not math.isfinite(order.quantity):
             return ExecutionResult(
@@ -128,7 +169,28 @@ class PaperBroker:
                 - order.quantity
             )
 
-        self.save_state()
+        ledger_row = None
+
+        if order.order_id is not None:
+            ledger_row = {
+                "order_id": order.order_id,
+                "symbol": order.symbol,
+                "side": order.side,
+                "quantity": order.quantity,
+                "price": order.price,
+                "fee": fee,
+                "timestamp": order.timestamp.isoformat(),
+            }
+
+        try:
+            self.save_state(order=ledger_row)
+        except Exception:
+            # Nothing was committed (cash, positions and ledger share one
+            # transaction): undo the in-memory change so memory and disk
+            # agree, then surface the failure.
+            self._undo_in_memory(order, fee)
+            raise
+
         return ExecutionResult(
             success=True,
             symbol=order.symbol,
@@ -138,7 +200,23 @@ class PaperBroker:
             fee=fee,
             timestamp=order.timestamp,
             reason="paper order executed",
+            order_id=order.order_id,
         )
+
+    def _undo_in_memory(self, order: OrderRequest, fee: float) -> None:
+        notional = order.quantity * order.price
+
+        if order.side == "BUY":
+            self.cash += notional + fee
+            remaining = self.positions.get(order.symbol, 0.0) - order.quantity
+        else:
+            self.cash -= notional - fee
+            remaining = self.positions.get(order.symbol, 0.0) + order.quantity
+
+        if math.isclose(remaining, 0.0, abs_tol=1e-12):
+            self.positions.pop(order.symbol, None)
+        else:
+            self.positions[order.symbol] = remaining
 
     def execute_market_order(
         self,
@@ -148,6 +226,7 @@ class PaperBroker:
         quantity: float,
         price: float,
         timestamp,
+        order_id: str | None = None,
     ) -> ExecutionResult:
 
         order = OrderRequest(
@@ -156,6 +235,7 @@ class PaperBroker:
             quantity=quantity,
             price=price,
             timestamp=timestamp,
+            order_id=order_id,
         )
 
         return self.execute(order)
@@ -219,7 +299,7 @@ class PaperBroker:
         else:
             self.positions[result.symbol] = new_quantity
 
-        self.save_state()
+        self.save_state(reversed_order_id=result.order_id)
 
     def equity(
         self,
@@ -238,7 +318,12 @@ class PaperBroker:
 
         return self.cash + position_value
 
-    def save_state(self) -> None:
+    def save_state(
+        self,
+        *,
+        order: dict | None = None,
+        reversed_order_id: str | None = None,
+    ) -> None:
         persisted_positions = {
             symbol: quantity
             for symbol, quantity in self.positions.items()
@@ -252,6 +337,8 @@ class PaperBroker:
         save_paper_broker_state(
             cash=self.cash,
             positions=persisted_positions,
+            order=order,
+            reversed_order_id=reversed_order_id,
         )
 
     def load_state(self) -> bool:
@@ -288,11 +375,26 @@ class PaperBroker:
         *,
         cash: float,
         positions: dict[str, float],
+        reversed_order_id: str | None = None,
     ) -> None:
+        """
+        Restore cash/positions after a failed multi-step operation. If the
+        undone order carried an id, its ledger row is marked REVERSED in the
+        same transaction, so "ledger row FILLED" keeps meaning "the broker
+        applied this order and it was not rolled back".
+        """
         if not math.isfinite(cash) or cash <= 0:
             raise ValueError(
                 "restored broker cash must be greater than zero"
             )
+
+        # Normalise the snapshot: after a full close the in-memory broker
+        # keeps a flat 0.0 entry for that symbol, so a snapshot taken later
+        # legitimately contains one. A flat entry is not a position; drop it
+        # BEFORE validation so rolling back an unrelated failed operation can
+        # never itself fail (and mask the original exception). Every nonzero
+        # quantity, long or short, is preserved exactly.
+        normalized: dict[str, float] = {}
 
         for symbol, quantity in positions.items():
             if not math.isfinite(quantity):
@@ -305,11 +407,11 @@ class PaperBroker:
                 0.0,
                 abs_tol=1e-12,
             ):
-                raise ValueError(
-                    f"restored broker quantity cannot be zero: {symbol}"
-                )
+                continue
+
+            normalized[symbol] = quantity
 
         self.cash = cash
-        self.positions = positions.copy()
+        self.positions = normalized
 
-        self.save_state()
+        self.save_state(reversed_order_id=reversed_order_id)

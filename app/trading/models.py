@@ -16,6 +16,9 @@ class OrderRequest:
     quantity: float
     price: float
     timestamp: datetime
+    # Client order identity. When set, the broker applies the order at
+    # most once: re-submitting the same id never moves cash or positions.
+    order_id: str | None = None
 
 
 @dataclass(slots=True)
@@ -40,3 +43,7 @@ class ExecutionResult:
     fee: float
     timestamp: datetime
     reason: str
+    order_id: str | None = None
+    # True when the broker recognised order_id as already processed and
+    # returned the recorded outcome WITHOUT applying anything new.
+    replayed: bool = False
