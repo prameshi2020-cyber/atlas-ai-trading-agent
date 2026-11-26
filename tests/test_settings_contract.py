@@ -13,6 +13,8 @@ Contract
 - DEBUG: 1/0, true/false, yes/no, on/off, case-insensitive
 - MARKET_POLL_INTERVAL_SECONDS: integer > 0
 - CLAUDE_MODEL / ENVIRONMENT: stripped, non-empty
+- DEFER_EXECUTION: same boolean forms as DEBUG; defaults to False and is never
+  silently enabled
 """
 from __future__ import annotations
 
@@ -23,7 +25,14 @@ from pathlib import Path
 import pytest
 
 SOURCE = Path(__file__).resolve().parents[1] / "app" / "config" / "settings.py"
-ENV_KEYS = ("ENVIRONMENT", "DEBUG", "MARKET_POLL_INTERVAL_SECONDS", "SYMBOLS", "CLAUDE_MODEL")
+ENV_KEYS = (
+    "ENVIRONMENT",
+    "DEBUG",
+    "MARKET_POLL_INTERVAL_SECONDS",
+    "SYMBOLS",
+    "CLAUDE_MODEL",
+    "DEFER_EXECUTION",
+)
 BACKENDS = ("pydantic-settings", "fallback")
 
 
@@ -95,6 +104,7 @@ def test_defaults_are_identical_across_backends(make_settings):
     assert s.market_poll_interval_seconds == 60
     assert s.symbols == ["BTCUSDT", "ETHUSDT", "SOLUSDT"]
     assert s.claude_model == make_settings.module.DEFAULT_CLAUDE_MODEL
+    assert s.defer_execution is False
 
 
 # --- SYMBOLS ------------------------------------------------------------------
@@ -134,6 +144,31 @@ def test_debug_falsy_forms(make_settings, raw):
 def test_debug_rejects_unknown_forms(make_settings, raw):
     with pytest.raises(ValueError):
         make_settings(DEBUG=raw)
+
+
+# --- DEFER_EXECUTION --------------------------------------------------------------
+
+
+def test_defer_execution_defaults_to_false_in_the_real_settings_module():
+    import app.config.settings as real
+
+    assert real.DEFAULT_DEFER_EXECUTION is False
+
+
+@pytest.mark.parametrize("raw", ["1", "true", "TRUE", "Yes", "on"])
+def test_defer_execution_truthy_forms(make_settings, raw):
+    assert make_settings(DEFER_EXECUTION=raw).defer_execution is True
+
+
+@pytest.mark.parametrize("raw", ["0", "false", "No", "OFF"])
+def test_defer_execution_falsy_forms(make_settings, raw):
+    assert make_settings(DEFER_EXECUTION=raw).defer_execution is False
+
+
+@pytest.mark.parametrize("raw", ["maybe", "2", "", "enabled"])
+def test_defer_execution_rejects_unknown_forms_instead_of_enabling(make_settings, raw):
+    with pytest.raises(ValueError):
+        make_settings(DEFER_EXECUTION=raw)
 
 
 # --- MARKET_POLL_INTERVAL_SECONDS -------------------------------------------------

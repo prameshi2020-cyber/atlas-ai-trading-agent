@@ -21,6 +21,9 @@ DEFAULT_DEBUG = True
 DEFAULT_MARKET_POLL_INTERVAL_SECONDS = 60
 DEFAULT_SYMBOLS: tuple[str, ...] = ("BTCUSDT", "ETHUSDT", "SOLUSDT")
 DEFAULT_CLAUDE_MODEL = "claude-fable-5-1"
+# Deferred (strict next-candle) execution is opt-in. It must stay False until
+# production activation is explicitly authorised.
+DEFAULT_DEFER_EXECUTION = False
 
 _SYMBOL_PATTERN = re.compile(r"^[A-Z0-9]+$")
 _INTEGER_PATTERN = re.compile(r"^[+-]?\d+$")
@@ -63,6 +66,17 @@ def parse_debug(value: Any) -> bool:
     if text in _FALSE:
         return False
     raise ValueError(f"debug must be one of {sorted(_TRUE | _FALSE)}, got {value!r}")
+
+
+def parse_defer_execution(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower()
+    if text in _TRUE:
+        return True
+    if text in _FALSE:
+        return False
+    raise ValueError(f"defer_execution must be one of {sorted(_TRUE | _FALSE)}, got {value!r}")
 
 
 def parse_poll_interval(value: Any) -> int:
@@ -113,6 +127,7 @@ except ImportError:
             )
             self.symbols = parse_symbols(os.getenv("SYMBOLS", list(DEFAULT_SYMBOLS)))
             self.claude_model = parse_claude_model(os.getenv("CLAUDE_MODEL", DEFAULT_CLAUDE_MODEL))
+            self.defer_execution = parse_defer_execution(os.getenv("DEFER_EXECUTION", DEFAULT_DEFER_EXECUTION))
 
 else:
     SETTINGS_BACKEND = "pydantic-settings"
@@ -124,6 +139,7 @@ else:
         # NoDecode: pydantic-settings must not JSON-decode SYMBOLS; the shared CSV parser owns it.
         symbols: Annotated[list[str], NoDecode] = list(DEFAULT_SYMBOLS)
         claude_model: str = DEFAULT_CLAUDE_MODEL
+        defer_execution: bool = DEFAULT_DEFER_EXECUTION
 
         model_config = SettingsConfigDict(
             env_file=".env",
@@ -155,6 +171,11 @@ else:
         @classmethod
         def _validate_claude_model(cls, value: Any) -> str:
             return parse_claude_model(value)
+
+        @field_validator("defer_execution", mode="before")
+        @classmethod
+        def _validate_defer_execution(cls, value: Any) -> bool:
+            return parse_defer_execution(value)
 
 
 settings = Settings()

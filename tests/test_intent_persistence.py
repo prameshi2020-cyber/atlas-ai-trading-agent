@@ -1,15 +1,11 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
 
 from app.trading import intent_manager
+from app.database.models import DuplicateIntentError
 from app.database.models import load_pending_intents as db_load_pending_intents
-
-
-def setup_module():
-    # ensure DB table exists
-    intent_manager.initialize_intent_db()
 
 
 def make_intent_payload(symbol: str = "BTCUSDT"):
@@ -139,16 +135,40 @@ def test_invalid_status_rejected_on_update():
     intent_manager.delete(intent.intent_id)
 
 
-def test_multiple_pending_intents_same_symbol_allowed():
-    payload = make_intent_payload(symbol="DUPSYM")
+def test_multiple_intents_same_symbol_allowed_for_different_source_candles():
+    first = make_intent_payload(symbol="DUPSYM")
+    second = dict(
+        first,
+        source_candle_timestamp=first["source_candle_timestamp"]
+        + timedelta(minutes=1),
+    )
 
-    i1 = intent_manager.create_intent(**payload)
-    i2 = intent_manager.create_intent(**payload)
+    i1 = intent_manager.create_intent(**first)
+    i2 = intent_manager.create_intent(**second)
 
     rows = db_load_pending_intents()
     matches = [r for r in rows if r["symbol"] == "DUPSYM"]
 
-    assert len(matches) >= 2
+    assert sorted(r["intent_id"] for r in matches) == sorted(
+        [i1.intent_id, i2.intent_id]
+    )
 
-    intent_manager.delete(i1.intent_id)
-    intent_manager.delete(i2.intent_id)
+
+def test_second_intent_for_same_symbol_and_source_candle_is_rejected():
+    """
+    Corrected persistence contract: the database enforces at most one
+    intent per (symbol, source_candle_timestamp), so reprocessing the same
+    candle can never mint a second intent.
+    """
+    payload = make_intent_payload(symbol="DUPSYM")
+
+    first = intent_manager.create_intent(**payload)
+
+    with pytest.raises(DuplicateIntentError):
+        intent_manager.create_intent(**payload)
+
+    rows = [
+        r for r in db_load_pending_intents() if r["symbol"] == "DUPSYM"
+    ]
+
+    assert [r["intent_id"] for r in rows] == [first.intent_id]
