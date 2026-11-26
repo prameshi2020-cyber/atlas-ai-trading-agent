@@ -1,12 +1,20 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import datetime
 
+from app.database.models import DuplicateIntentError
 from app.strategy.stop_policy import StopPolicy
 from app.market.models import Candle
 from app.trading.execution import ExecutionEngine, TradeExecution
 from app.trading import intent_manager
+from app.trading.intent_eligibility import (
+    EXECUTE,
+    EXPIRE,
+    evaluate_intent_eligibility,
+    timeframe_to_timedelta,
+)
 from datetime import timezone
 
 
@@ -72,6 +80,7 @@ class PaperTradingRunner:
         exit_price: float,
         timestamp: datetime,
         exit_reason: str = "manual",
+        order_id: str | None = None,
     ) -> RunnerResult:
 
         position = self.execution_engine.position_manager.get_position(
@@ -85,11 +94,14 @@ class PaperTradingRunner:
                 reason="no open position",
             )
 
+        order_kwargs = {} if order_id is None else {"order_id": order_id}
+
         execution = self.execution_engine.close_position(
             symbol=symbol,
             exit_price=exit_price,
             timestamp=timestamp,
             exit_reason=exit_reason,
+            **order_kwargs,
         )
 
         if not execution.result.success:
@@ -154,6 +166,14 @@ class PaperTradingRunner:
             for candle in candles
         ]
 
+        if self.defer_execution:
+            return self._process_candles_deferred(
+                symbol=symbol,
+                candle_objects=candle_objects,
+                strategy=strategy,
+                timestamp=timestamp,
+            )
+
         latest_candle = candle_objects[-1]
 
         try:
@@ -204,83 +224,10 @@ class PaperTradingRunner:
 
                 return close_result
 
-        if self.defer_execution:
-            # --- Step 1: execute eligible pending intents first ---
-            pending = intent_manager.load_pending_intents(status="PENDING")
-
-            for intent in pending:
-                # Only consider intents for this symbol
-                if intent.symbol != symbol:
-                    continue
-
-                # Find the first candle in this batch that is strictly after the
-                # intent's source_candle_timestamp. That candle is the execution
-                # candle (next-open).
-                next_candle = None
-                for c in candle_objects:
-                    if c.timestamp > intent.source_candle_timestamp:
-                        next_candle = c
-                        break
-
-                if next_candle is None:
-                    continue
-
-                # Calculate stop price using the stored ATR and the execution price
-                entry_price = float(next_candle.open)
-                stop_price = self.stop_policy.calculate(
-                    side=intent.side,
-                    entry_price=entry_price,
-                    atr=intent.atr,
-                )
-
-                # Attempt execution using the next candle's open as the entry price
-                execution = self.execution_engine.open_position(
-                    symbol=intent.symbol,
-                    side=intent.side,
-                    entry_price=entry_price,
-                    stop_price=stop_price,
-                    timestamp=next_candle.timestamp,
-                )
-
-                # Mark intent executed or failed deterministically
-                if execution.result.success:
-                    executed_at = next_candle.timestamp
-                    intent_manager.update_status(
-                        intent_id=intent.intent_id,
-                        status="EXECUTED",
-                        executed_at=executed_at,
-                        trade_id=execution.trade_id,
-                    )
-
-                    return RunnerResult(
-                        action="INTENT_EXECUTED",
-                        execution=execution,
-                        reason="pending intent executed",
-                    )
-                else:
-                    intent_manager.update_status(
-                        intent_id=intent.intent_id,
-                        status="FAILED",
-                        executed_at=next_candle.timestamp,
-                        trade_id=None,
-                    )
-
-                    return RunnerResult(
-                        action="INTENT_FAILED",
-                        execution=execution,
-                        reason=execution.result.reason,
-                    )
-            # --- Step 2: now generate a signal for the latest closed candle ---
-            signal = strategy.generate_signal(
-                symbol=symbol,
-                candles=candle_objects,
-            )
-        else:
-            # Non-deferred behavior: preserve existing immediate-execution flow.
-            signal = strategy.generate_signal(
-                symbol=symbol,
-                candles=candle_objects,
-            )
+        signal = strategy.generate_signal(
+            symbol=symbol,
+            candles=candle_objects,
+        )
 
         if signal.side == "FLAT":
             return RunnerResult(
@@ -312,75 +259,550 @@ class PaperTradingRunner:
 
         latest_candle = candle_objects[-1]
 
-        if self.defer_execution:
-            # Duplicate intent prevention: do not create a second identical
-            # pending intent for the same symbol + source_candle_timestamp.
-            pending_for_symbol = [
-                p for p in intent_manager.load_pending_intents(status="PENDING")
-                if p.symbol == symbol
-            ]
+        # Legacy (non-deferred) flow: use the latest candle close as the
+        # entry price and execute immediately.
+        try:
+            entry_price = float(latest_candle.close)
+        except (AttributeError, TypeError, ValueError):
+            return RunnerResult(
+                action="REJECT",
+                execution=None,
+                reason="invalid latest candle close",
+            )
 
-            if any(p.source_candle_timestamp == latest_candle.timestamp for p in pending_for_symbol):
+        if self.execution_engine.position_manager.has_position(symbol):
+            position = self.execution_engine.position_manager.get_position(symbol)
+
+            if position is not None and position.side == signal.side:
                 return RunnerResult(
                     action="HOLD",
                     execution=None,
-                    reason="intent already exists",
+                    reason="existing position matches signal",
                 )
 
-            # Persist a new pending ExecutionIntent for later execution.
-            intent = intent_manager.create_intent(
+            close_result = self.close(
+                symbol=symbol,
+                exit_price=entry_price,
+                timestamp=timestamp,
+                exit_reason="strategy reversal",
+            )
+
+            if close_result.execution is None:
+                return close_result
+
+            if not close_result.execution.result.success:
+                return close_result
+
+        return self.open(
+            symbol=symbol,
+            side=signal.side,
+            entry_price=entry_price,
+            stop_price=stop_price,
+            timestamp=timestamp,
+        )
+
+
+    # ------------------------------------------------------------------
+    # Deferred (strict next-candle) execution
+    # ------------------------------------------------------------------
+    #
+    # Contract:
+    #   * A signal from closed candle S is persisted as an intent.
+    #   * It may execute only at the OPEN of the immediate successor
+    #     S + timeframe, and only when that candle is the newest candle in
+    #     the batch. Otherwise it EXPIRES; it is never executed on a
+    #     historical candle, one candle late, or at the current price.
+    #   * Every execution is claimed (PENDING -> EXECUTING) before any order
+    #     is sent, uses deterministic order/trade ids derived from the
+    #     intent id, and is never blindly retried: an ambiguous outcome
+    #     leaves the intent EXECUTING for startup reconciliation.
+    #   * All orders still go through ExecutionEngine, i.e. through the
+    #     RiskManager and the broker's validations.
+
+    def _reject(self, reason: str) -> RunnerResult:
+        return RunnerResult(action="REJECT", execution=None, reason=reason)
+
+    def _validate_deferred_batch(
+        self,
+        candles: list[Candle],
+        timestamp: datetime,
+    ) -> RunnerResult | None:
+        if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+            return self._reject(
+                "deferred execution requires a timezone-aware timestamp"
+            )
+
+        previous = None
+
+        for candle in candles:
+            candle_ts = candle.timestamp
+
+            if (
+                not isinstance(candle_ts, datetime)
+                or candle_ts.tzinfo is None
+                or candle_ts.utcoffset() is None
+            ):
+                return self._reject(
+                    "deferred execution requires timezone-aware candle "
+                    "timestamps"
+                )
+
+            if previous is not None and candle_ts <= previous:
+                return self._reject(
+                    "candles must be strictly chronological (oldest first) "
+                    "with unique timestamps"
+                )
+
+            previous = candle_ts
+
+        latest = candles[-1]
+
+        if any(c.timeframe != latest.timeframe for c in candles):
+            return self._reject("candles must share a single timeframe")
+
+        try:
+            timeframe_to_timedelta(latest.timeframe)
+        except ValueError:
+            return self._reject(
+                f"unsupported candle timeframe for deferred execution: "
+                f"{latest.timeframe!r}"
+            )
+
+        try:
+            values = [
+                float(latest.open),
+                float(latest.high),
+                float(latest.low),
+                float(latest.close),
+            ]
+        except (AttributeError, TypeError, ValueError):
+            return self._reject("invalid latest candle range")
+
+        if not all(math.isfinite(v) and v > 0 for v in values):
+            return self._reject("invalid latest candle range")
+
+        return None
+
+    def _find_stop_breach(self, position, candles: list[Candle]):
+        """
+        First candle, oldest first, from the position's entry candle onward
+        whose range touched the stop. Scanning from the entry candle means
+        the entry bar itself and any candles missed while the process was
+        down are evaluated, independent of polling cadence.
+        """
+        entry_time = position.entry_time
+
+        if entry_time.tzinfo is None:
+            # A naive entry time (position opened by the legacy path) cannot
+            # be ordered against aware candles; only the latest is safe.
+            scan = candles[-1:]
+        else:
+            scan = [c for c in candles if c.timestamp >= entry_time]
+
+        for candle in scan:
+            if self.stop_policy.is_triggered(
+                side=position.side,
+                stop_price=position.stop_price,
+                high=float(candle.high),
+                low=float(candle.low),
+            ):
+                return candle
+
+        return None
+
+    def _stop_exit_price(self, position, candle: Candle) -> float:
+        # Gap through the stop fills at the open (existing paper behavior,
+        # which is deliberately more conservative than Backtest, which
+        # fills at the stop level; see execution_policy.py).
+        if position.side == "LONG" and candle.open <= position.stop_price:
+            return float(candle.open)
+
+        if position.side == "SHORT" and candle.open >= position.stop_price:
+            return float(candle.open)
+
+        return float(position.stop_price)
+
+    def _close_on_stop(self, position, candle: Candle) -> RunnerResult:
+        order_id = (
+            f"stop:{position.trade_id}" if position.trade_id else None
+        )
+
+        return self.close(
+            symbol=position.symbol,
+            exit_price=self._stop_exit_price(position, candle),
+            timestamp=candle.timestamp,
+            exit_reason="stop loss",
+            order_id=order_id,
+        )
+
+    def _finish_intent(
+        self,
+        intent_id: str,
+        status: str,
+        reason: str,
+        *,
+        closed_trade_id: str | None = None,
+        executed_at: datetime | None = None,
+        trade_id: str | None = None,
+    ) -> None:
+        intent_manager.update_status(
+            intent_id=intent_id,
+            status=status,
+            reason=reason,
+            closed_trade_id=closed_trade_id,
+            executed_at=executed_at,
+            trade_id=trade_id,
+        )
+
+    def _process_candles_deferred(
+        self,
+        *,
+        symbol: str,
+        candle_objects: list[Candle],
+        strategy,
+        timestamp: datetime,
+    ) -> RunnerResult:
+        rejection = self._validate_deferred_batch(candle_objects, timestamp)
+
+        if rejection is not None:
+            return rejection
+
+        latest = candle_objects[-1]
+        step = timeframe_to_timedelta(latest.timeframe)
+        position_manager = self.execution_engine.position_manager
+
+        # Fail closed: an EXECUTING intent means an earlier execution may or
+        # may not have reached the broker. Nothing new runs until startup
+        # reconciliation resolves it.
+        for stuck in intent_manager.load_pending_intents(status="EXECUTING"):
+            if stuck.symbol == symbol:
+                return self._reject(
+                    f"intent {stuck.intent_id} is EXECUTING with an unknown "
+                    f"outcome; reconcile before processing more candles"
+                )
+
+        # --- 1. Stop-loss on an existing position (stop-first priority) ---
+        stop_result: RunnerResult | None = None
+        stopped_on_latest = False
+
+        existing = position_manager.get_position(symbol)
+
+        if existing is not None:
+            if existing.stop_price is None:
+                return self._reject("existing position is missing stop price")
+
+            breach = self._find_stop_breach(existing, candle_objects)
+
+            if breach is not None:
+                stop_result = self._close_on_stop(existing, breach)
+
+                if (
+                    stop_result.execution is None
+                    or not stop_result.execution.result.success
+                ):
+                    return stop_result
+
+                stopped_on_latest = breach.timestamp == latest.timestamp
+
+        # --- 2. Pending intents: execute the eligible one, expire stale ---
+        primary: RunnerResult | None = None
+
+        pending = [
+            i
+            for i in intent_manager.load_pending_intents(status="PENDING")
+            if i.symbol == symbol
+        ]
+
+        for intent in pending:
+            decision = evaluate_intent_eligibility(
+                source_candle_timestamp=intent.source_candle_timestamp,
+                latest_candle_timestamp=latest.timestamp,
+                timeframe_step=step,
+            )
+
+            if decision.action == EXPIRE:
+                self._finish_intent(
+                    intent.intent_id, "EXPIRED", decision.reason
+                )
+                continue
+
+            if decision.action != EXECUTE:
+                continue
+
+            if stopped_on_latest:
+                # Backtest parity: a position stopped out on the execution
+                # candle skips the entry that candle.
+                self._finish_intent(
+                    intent.intent_id,
+                    "EXPIRED",
+                    "position was stopped out on the execution candle; "
+                    "entry skipped",
+                )
+                continue
+
+            primary = self._execute_intent(intent, latest)
+
+            if primary.action == "RECONCILE_REQUIRED":
+                return primary
+
+        # --- 3. Evaluate the newest closed candle (never skipped) ---
+        signal_result = self._evaluate_signal_deferred(
+            symbol=symbol,
+            candle_objects=candle_objects,
+            strategy=strategy,
+            timestamp=timestamp,
+        )
+
+        headline = primary or stop_result
+
+        if headline is None:
+            return signal_result
+
+        if signal_result.action == "PERSISTED_INTENT":
+            return RunnerResult(
+                action=headline.action,
+                execution=headline.execution,
+                reason=f"{headline.reason}; {signal_result.reason}",
+            )
+
+        return headline
+
+    def _evaluate_signal_deferred(
+        self,
+        *,
+        symbol: str,
+        candle_objects: list[Candle],
+        strategy,
+        timestamp: datetime,
+    ) -> RunnerResult:
+        latest = candle_objects[-1]
+
+        signal = strategy.generate_signal(
+            symbol=symbol,
+            candles=candle_objects,
+        )
+
+        if signal.side == "FLAT":
+            return RunnerResult(
+                action="HOLD",
+                execution=None,
+                reason="strategy returned FLAT",
+            )
+
+        if signal.side not in {"LONG", "SHORT"}:
+            return self._reject(f"invalid strategy signal: {signal}")
+
+        if signal.atr is None:
+            return self._reject("strategy signal is missing ATR")
+
+        try:
+            atr_ok = math.isfinite(float(signal.atr)) and signal.atr > 0
+        except (TypeError, ValueError):
+            atr_ok = False
+
+        if not atr_ok:
+            return self._reject("strategy signal has an invalid ATR")
+
+        position = self.execution_engine.position_manager.get_position(
+            symbol
+        )
+
+        if position is not None and position.side == signal.side:
+            return RunnerResult(
+                action="HOLD",
+                execution=None,
+                reason="existing position matches signal",
+            )
+
+        try:
+            intent_manager.create_intent(
                 symbol=symbol,
                 side=signal.side,
-                decision_timestamp=datetime.now(timezone.utc),
-                source_candle_timestamp=latest_candle.timestamp,
+                decision_timestamp=timestamp,
+                source_candle_timestamp=latest.timestamp,
                 atr=signal.atr,
                 reason="strategy_signal",
             )
+        except DuplicateIntentError:
+            return RunnerResult(
+                action="HOLD",
+                execution=None,
+                reason="intent already exists",
+            )
+
+        return RunnerResult(
+            action="PERSISTED_INTENT",
+            execution=None,
+            reason="pending intent persisted",
+        )
+
+    def _execute_intent(self, intent, latest: Candle) -> RunnerResult:
+        """
+        Execute one eligible intent at `latest`'s OPEN. `latest` is, by the
+        eligibility rule, the immediate successor of the intent's source
+        candle.
+        """
+        symbol = intent.symbol
+        position_manager = self.execution_engine.position_manager
+        existing = position_manager.get_position(symbol)
+
+        if existing is not None and existing.side == intent.side:
+            self._finish_intent(
+                intent.intent_id,
+                "CANCELLED",
+                "a position on the intent's side already exists",
+            )
 
             return RunnerResult(
-                action="PERSISTED_INTENT",
+                action="INTENT_CANCELLED",
                 execution=None,
-                reason="pending intent persisted",
+                reason="position already matches intent side",
             )
-        else:
-            # Non-deferred: use the latest candle close as entry price and
-            # proceed with the original immediate execution flow.
-            try:
-                entry_price = float(latest_candle.close)
-            except (AttributeError, TypeError, ValueError):
-                return RunnerResult(
-                    action="REJECT",
-                    execution=None,
-                    reason="invalid latest candle close",
-                )
 
-            if self.execution_engine.position_manager.has_position(symbol):
-                position = self.execution_engine.position_manager.get_position(symbol)
+        # Exactly one caller can win this claim; after it, a crash leaves
+        # the intent EXECUTING (never silently PENDING again).
+        if not intent_manager.claim_for_execution(intent.intent_id):
+            return RunnerResult(
+                action="HOLD",
+                execution=None,
+                reason="intent is no longer pending",
+            )
 
-                if position is not None and position.side == signal.side:
-                    return RunnerResult(
-                        action="HOLD",
-                        execution=None,
-                        reason="existing position matches signal",
-                    )
+        entry_price = float(latest.open)
 
-                close_result = self.close(
-                    symbol=symbol,
-                    exit_price=entry_price,
-                    timestamp=timestamp,
-                    exit_reason="strategy reversal",
-                )
-
-                if close_result.execution is None:
-                    return close_result
-
-                if not close_result.execution.result.success:
-                    return close_result
-
-            return self.open(
-                symbol=symbol,
-                side=signal.side,
+        # Validate everything that can fail BEFORE any order is sent.
+        try:
+            stop_price = self.stop_policy.calculate(
+                side=intent.side,
                 entry_price=entry_price,
-                stop_price=stop_price,
-                timestamp=timestamp,
+                atr=intent.atr,
             )
+        except (ValueError, TypeError) as exc:
+            self._finish_intent(
+                intent.intent_id,
+                "FAILED",
+                f"stop could not be calculated: {exc}",
+            )
+
+            return RunnerResult(
+                action="INTENT_FAILED",
+                execution=None,
+                reason=f"stop could not be calculated: {exc}",
+            )
+
+        closed_trade_id: str | None = None
+
+        # --- reversal: close the opposite position first ---
+        if existing is not None:
+            close_result = self.close(
+                symbol=symbol,
+                exit_price=entry_price,
+                timestamp=latest.timestamp,
+                exit_reason="strategy reversal",
+                order_id=f"{intent.intent_id}:close",
+            )
+
+            close_execution = close_result.execution
+
+            if close_execution is not None and close_execution.result.replayed:
+                return RunnerResult(
+                    action="RECONCILE_REQUIRED",
+                    execution=close_execution,
+                    reason=close_result.reason,
+                )
+
+            if close_execution is None or not close_execution.result.success:
+                reason = f"reversal close failed: {close_result.reason}"
+
+                self._finish_intent(intent.intent_id, "FAILED", reason)
+
+                return RunnerResult(
+                    action="INTENT_FAILED",
+                    execution=close_execution,
+                    reason=reason,
+                )
+
+            closed_trade_id = close_execution.trade_id
+
+        # --- open the new position ---
+        open_execution = self.execution_engine.open_position(
+            symbol=symbol,
+            side=intent.side,
+            entry_price=entry_price,
+            stop_price=stop_price,
+            timestamp=latest.timestamp,
+            order_id=f"{intent.intent_id}:open",
+            trade_id=intent.intent_id,
+        )
+
+        if open_execution.result.replayed:
+            return RunnerResult(
+                action="RECONCILE_REQUIRED",
+                execution=open_execution,
+                reason=open_execution.result.reason,
+            )
+
+        if not open_execution.result.success:
+            reason = open_execution.result.reason
+
+            if closed_trade_id is not None:
+                reason = (
+                    f"reversal close completed (trade {closed_trade_id}); "
+                    f"open rejected: {reason}"
+                )
+
+            self._finish_intent(
+                intent.intent_id,
+                "FAILED",
+                reason,
+                closed_trade_id=closed_trade_id,
+            )
+
+            return RunnerResult(
+                action="INTENT_FAILED",
+                execution=open_execution,
+                reason=reason,
+            )
+
+        self._finish_intent(
+            intent.intent_id,
+            "EXECUTED",
+            "executed at the successor candle open",
+            executed_at=latest.timestamp,
+            trade_id=open_execution.trade_id,
+            closed_trade_id=closed_trade_id,
+        )
+
+        reason = "pending intent executed"
+
+        # --- entry-bar stop: the execution candle's own range counts ---
+        if self.stop_policy.is_triggered(
+            side=intent.side,
+            stop_price=stop_price,
+            high=float(latest.high),
+            low=float(latest.low),
+        ):
+            stop_close = self.close(
+                symbol=symbol,
+                exit_price=stop_price,
+                timestamp=latest.timestamp,
+                exit_reason="stop loss",
+                order_id=f"{intent.intent_id}:stop",
+            )
+
+            if (
+                stop_close.execution is not None
+                and stop_close.execution.result.success
+            ):
+                reason = "pending intent executed and stopped out on the execution candle"
+            else:
+                reason = (
+                    "pending intent executed; entry-bar stop close failed: "
+                    f"{stop_close.reason}"
+                )
+
+        return RunnerResult(
+            action="INTENT_EXECUTED",
+            execution=open_execution,
+            reason=reason,
+        )

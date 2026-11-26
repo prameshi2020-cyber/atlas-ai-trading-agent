@@ -2,9 +2,12 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
 
+import pytest
+
 from app.market.models import Candle
 from app.strategy.stop_policy import StopPolicy
 from app.database.connection import get_connection
+from app.database.models import load_broker_orders
 from app.trading.journal import initialize_trade_journal
 from app.risk.manager import RiskManager
 from app.risk.models import RiskConfig
@@ -553,10 +556,48 @@ def test_short_stop_gap_uses_candle_open_price():
         is None
     )
 
+# --- deferred (strict next-candle) execution: runner-level behaviour --------
+#
+# Deeper scenarios (expiry boundary, reversal, crash recovery, entry-bar
+# stop, parity) live in tests/test_deferred_execution.py.
+
+T0 = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+T1 = datetime(2026, 1, 1, 12, 1, tzinfo=timezone.utc)
+
+
+def bar(ts, o, h, l, c):
+    return {
+        "open": o,
+        "high": h,
+        "low": l,
+        "close": c,
+        "timeframe": "1m",
+        "timestamp": ts,
+    }
+
+
+class ConstantStrategy:
+    def __init__(self, side, atr=1.0, price=100.0):
+        self.side = side
+        self.atr = atr
+        self.price = price
+
+    def generate_signal(self, *, symbol, candles):
+        return TradingSignal(
+            symbol=symbol,
+            side=self.side,
+            price=self.price,
+            timestamp=candles[-1].timestamp,
+            atr=None if self.side == "FLAT" else self.atr,
+        )
+
+
+def all_intents():
+    return intent_manager.load_pending_intents()
+
+
 def test_runner_process_candles_accepts_candle_objects():
     runner = make_runner(defer_execution=True)
-
-    timestamp = datetime(2026, 1, 1, 12, 0, 0)
 
     class LongStrategy:
         def generate_signal(self, *, symbol, candles):
@@ -566,7 +607,7 @@ def test_runner_process_candles_accepts_candle_objects():
                 symbol=symbol,
                 side="LONG",
                 price=candles[-1].close,
-                timestamp=timestamp,
+                timestamp=T1,
                 atr=2.0,
             )
 
@@ -579,7 +620,7 @@ def test_runner_process_candles_accepts_candle_objects():
             low=99.0,
             close=101.0,
             volume=1000.0,
-            timestamp=timestamp,
+            timestamp=T0,
         ),
         Candle(
             symbol="BTCUSDT",
@@ -589,7 +630,7 @@ def test_runner_process_candles_accepts_candle_objects():
             low=100.0,
             close=103.0,
             volume=1100.0,
-            timestamp=timestamp,
+            timestamp=T1,
         ),
     ]
 
@@ -597,211 +638,189 @@ def test_runner_process_candles_accepts_candle_objects():
         symbol="BTCUSDT",
         candles=candles,
         strategy=LongStrategy(),
-        timestamp=timestamp,
+        timestamp=T1,
     )
 
-    # New behavior: process_candles persists an ExecutionIntent instead of
-    # opening immediately. Verify pending intent persisted and no position
-    # was opened by the process_candles call.
     assert result.action == "PERSISTED_INTENT"
     assert result.execution is None
 
-    intents = intent_manager.load_pending_intents(status="PENDING")
-    assert any(i.symbol == "BTCUSDT" for i in intents)
+    intents = all_intents()
+
+    assert len(intents) == 1
+    assert intents[0].symbol == "BTCUSDT"
+    assert intents[0].side == "LONG"
+    assert intents[0].status == "PENDING"
+    assert intents[0].atr == 2.0
+    assert intents[0].source_candle_timestamp == T1
+    assert (
+        runner.execution_engine.position_manager.get_position("BTCUSDT")
+        is None
+    )
 
 
 def test_signal_creates_pending_intent_and_does_not_open():
     runner = make_runner(defer_execution=True)
 
-    timestamp = datetime(2026, 1, 1, 12, 0, 0)
-
-    class LongStrategy2:
-        def generate_signal(self, *, symbol, candles):
-            return TradingSignal(
-                symbol=symbol,
-                side="LONG",
-                price=candles[-1].close + 10.0,
-                timestamp=timestamp,
-                atr=2.0,
-            )
-
     result = runner.process_candles(
         symbol="BTCUSDT",
-        candles=[
-            {"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "timestamp": timestamp}
-        ],
-        strategy=LongStrategy2(),
-        timestamp=timestamp,
+        candles=[bar(T0, 100.0, 101.0, 99.0, 100.0)],
+        strategy=ConstantStrategy("LONG", atr=2.0, price=110.0),
+        timestamp=T0,
     )
 
     assert result.action == "PERSISTED_INTENT"
-    # No open position yet
     assert runner.execution_engine.position_manager.get_position("BTCUSDT") is None
+    assert runner.execution_engine.broker.positions == {}
+    assert runner.execution_engine.broker.cash == 10_000.0
+    assert [i.status for i in all_intents()] == ["PENDING"]
 
 
 def test_next_candle_executes_pending_intent_and_marks_executed():
     runner = make_runner(defer_execution=True)
 
-    t0 = datetime(2026, 1, 1, 12, 0, 0)
-    t1 = datetime(2026, 1, 1, 12, 1, 0)
-
-    class LongStrategy3:
-        def generate_signal(self, *, symbol, candles):
-            return TradingSignal(
-                symbol=symbol,
-                side="LONG",
-                price=candles[-1].close,
-                timestamp=t0,
-                atr=1.5,
-            )
-
-    # Create pending intent from t0
-    res = runner.process_candles(
+    first = runner.process_candles(
         symbol="BTCUSDT",
-        candles=[{"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "timestamp": t0}],
-        strategy=LongStrategy3(),
-        timestamp=t0,
+        candles=[bar(T0, 100.0, 101.0, 99.0, 100.0)],
+        strategy=ConstantStrategy("LONG", atr=1.5),
+        timestamp=T0,
     )
 
-    assert res.action == "PERSISTED_INTENT"
+    assert first.action == "PERSISTED_INTENT"
 
-    # Next candle arrives at t1 -> should execute at open=102.0
-    class FlatStrategy2:
-        def generate_signal(self, *, symbol, candles):
-            return TradingSignal(
-                symbol=symbol,
-                side="FLAT",
-                price=0.0,
-                timestamp=t1,
-                atr=None,
-            )
+    pending = all_intents()
+    assert len(pending) == 1
+    intent_id = pending[0].intent_id
 
-    res2 = runner.process_candles(
+    second = runner.process_candles(
         symbol="BTCUSDT",
         candles=[
-            {"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "timestamp": t0},
-            {"open": 102.0, "high": 103.0, "low": 101.0, "close": 102.0, "timestamp": t1},
+            bar(T0, 100.0, 101.0, 99.0, 100.0),
+            bar(T1, 102.0, 103.0, 101.0, 102.0),
         ],
-        strategy=FlatStrategy2(),
-        timestamp=t1,
+        strategy=ConstantStrategy("FLAT"),
+        timestamp=T1,
     )
 
-    assert res2.action == "INTENT_EXECUTED"
-    # Position was opened at next candle open
-    pos = runner.execution_engine.position_manager.get_position("BTCUSDT")
-    assert pos is not None
-    assert pos.entry_price == 102.0
+    assert second.action == "INTENT_EXECUTED"
 
-    executed = intent_manager.load_pending_intents(status="EXECUTED")
-    assert any(i.intent_id for i in executed)
+    position = runner.execution_engine.position_manager.get_position("BTCUSDT")
+
+    assert position is not None
+    assert position.side == "LONG"
+    assert position.entry_price == 102.0
+    assert position.entry_time == T1
+    assert position.stop_price == pytest.approx(102.0 - 1.5 * 1.5)
+    assert position.trade_id == intent_id
+
+    stored = intent_manager.get_intent(intent_id)
+
+    assert stored.status == "EXECUTED"
+    assert stored.executed_at == T1
+    assert stored.trade_id == intent_id
+    assert stored.closed_trade_id is None
+    assert [i.status for i in all_intents()] == ["EXECUTED"]
 
 
 def test_source_candle_does_not_execute_intent():
     runner = make_runner(defer_execution=True)
+    candles = [bar(T0, 100.0, 101.0, 99.0, 100.0)]
+    strategy = ConstantStrategy("LONG", atr=1.0)
 
-    t0 = datetime(2026, 1, 1, 12, 0, 0)
+    first = runner.process_candles(
+        symbol="BTCUSDT", candles=candles, strategy=strategy, timestamp=T0
+    )
+    assert first.action == "PERSISTED_INTENT"
 
-    class LongStrategy4:
-        def generate_signal(self, *, symbol, candles):
-            return TradingSignal(symbol=symbol, side="LONG", price=100.0, timestamp=t0, atr=1.0)
-
-    # Create intent
-    res = runner.process_candles(
-        symbol="BTCUSDT",
-        candles=[{"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "timestamp": t0}],
-        strategy=LongStrategy4(),
-        timestamp=t0,
+    again = runner.process_candles(
+        symbol="BTCUSDT", candles=candles, strategy=strategy, timestamp=T0
     )
 
-    assert res.action == "PERSISTED_INTENT"
-
-    # Process the same single candle again (no later candle) -> should NOT execute
-    res2 = runner.process_candles(
-        symbol="BTCUSDT",
-        candles=[{"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "timestamp": t0}],
-        strategy=LongStrategy4(),
-        timestamp=t0,
-    )
-
-    # Expect no execution and no second intent created (duplicate prevented)
-    assert res2.action in {"HOLD", "PERSISTED_INTENT"}
+    assert again.action == "HOLD"
+    assert again.reason == "intent already exists"
     assert runner.execution_engine.position_manager.get_position("BTCUSDT") is None
+
+    intents = all_intents()
+
+    assert len(intents) == 1
+    assert intents[0].status == "PENDING"
 
 
 def test_duplicate_processing_is_safe():
     runner = make_runner(defer_execution=True)
-
-    t0 = datetime(2026, 1, 1, 12, 0, 0)
-    t1 = datetime(2026, 1, 1, 12, 1, 0)
-
-    class LongStrategy5:
-        def generate_signal(self, *, symbol, candles):
-            return TradingSignal(symbol=symbol, side="LONG", price=100.0, timestamp=t0, atr=1.0)
+    strategy = ConstantStrategy("LONG", atr=1.0)
 
     runner.process_candles(
         symbol="BTCUSDT",
-        candles=[{"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "timestamp": t0}],
-        strategy=LongStrategy5(),
-        timestamp=t0,
+        candles=[bar(T0, 100.0, 101.0, 99.0, 100.0)],
+        strategy=strategy,
+        timestamp=T0,
     )
 
-    # execute once
-    res1 = runner.process_candles(
-        symbol="BTCUSDT",
-        candles=[
-            {"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "timestamp": t0},
-            {"open": 105.0, "high": 106.0, "low": 104.0, "close": 105.0, "timestamp": t1},
-        ],
-        strategy=LongStrategy5(),
-        timestamp=t1,
+    batch = [
+        bar(T0, 100.0, 101.0, 99.0, 100.0),
+        bar(T1, 105.0, 106.0, 104.0, 105.0),
+    ]
+
+    executed = runner.process_candles(
+        symbol="BTCUSDT", candles=batch, strategy=strategy, timestamp=T1
     )
 
-    assert res1.action == "INTENT_EXECUTED"
+    assert executed.action == "INTENT_EXECUTED"
 
-    # process the same candles again: should not execute the same intent twice
-    res2 = runner.process_candles(
-        symbol="BTCUSDT",
-        candles=[
-            {"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "timestamp": t0},
-            {"open": 105.0, "high": 106.0, "low": 104.0, "close": 105.0, "timestamp": t1},
-        ],
-        strategy=LongStrategy5(),
-        timestamp=t1,
+    broker = runner.execution_engine.broker
+    cash_after_execution = broker.cash
+    positions_after_execution = dict(broker.positions)
+
+    for _ in range(3):
+        replay = runner.process_candles(
+            symbol="BTCUSDT", candles=batch, strategy=strategy, timestamp=T1
+        )
+
+        assert replay.action == "HOLD"
+        assert replay.reason == "existing position matches signal"
+
+    intents = all_intents()
+
+    assert [i.status for i in intents] == ["EXECUTED"]
+    assert broker.cash == cash_after_execution
+    assert broker.positions == positions_after_execution
+    assert len(load_broker_orders()) == 1
+    assert (
+        runner.execution_engine.position_manager.get_position("BTCUSDT")
+        .trade_id
+        == intents[0].intent_id
     )
-
-    # second processing should not create a duplicate position
-    assert runner.execution_engine.position_manager.get_position("BTCUSDT") is not None
 
 
 def test_strategy_price_is_ignored_on_execution():
     runner = make_runner(defer_execution=True)
-
-    t0 = datetime(2026, 1, 1, 12, 0, 0)
-    t1 = datetime(2026, 1, 1, 12, 1, 0)
-
-    class PriceyStrategy:
-        def generate_signal(self, *, symbol, candles):
-            # Intentionally return a price that differs from the next candle open
-            return TradingSignal(symbol=symbol, side="LONG", price=9999.0, timestamp=t0, atr=1.0)
+    strategy = ConstantStrategy("LONG", atr=1.0, price=9999.0)
 
     runner.process_candles(
         symbol="BTCUSDT",
-        candles=[{"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "timestamp": t0}],
-        strategy=PriceyStrategy(),
-        timestamp=t0,
+        candles=[bar(T0, 100.0, 101.0, 99.0, 100.0)],
+        strategy=strategy,
+        timestamp=T0,
     )
 
-    res = runner.process_candles(
+    result = runner.process_candles(
         symbol="BTCUSDT",
         candles=[
-            {"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "timestamp": t0},
-            {"open": 123.45, "high": 124.0, "low": 122.0, "close": 123.45, "timestamp": t1},
+            bar(T0, 100.0, 101.0, 99.0, 100.0),
+            bar(T1, 123.45, 124.0, 122.0, 123.45),
         ],
-        strategy=PriceyStrategy(),
-        timestamp=t1,
+        strategy=strategy,
+        timestamp=T1,
     )
 
-    assert res.action == "INTENT_EXECUTED"
-    pos = runner.execution_engine.position_manager.get_position("BTCUSDT")
-    assert pos is not None
-    assert pos.entry_price == 123.45
+    assert result.action == "INTENT_EXECUTED"
+
+    position = runner.execution_engine.position_manager.get_position("BTCUSDT")
+
+    assert position is not None
+    assert position.entry_price == 123.45
+
+    ledger = load_broker_orders()
+
+    assert len(ledger) == 1
+    assert ledger[0]["price"] == 123.45
