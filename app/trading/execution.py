@@ -13,6 +13,24 @@ from app.trading.journal import (
     save_trade,
 )
 
+REPLAY_REASON = "order id already processed; reconciliation required"
+
+
+def _replay_failure(result: ExecutionResult) -> ExecutionResult:
+    return ExecutionResult(
+        success=False,
+        symbol=result.symbol,
+        side=result.side,
+        quantity=result.quantity,
+        execution_price=result.execution_price,
+        fee=result.fee,
+        timestamp=result.timestamp,
+        reason=REPLAY_REASON,
+        order_id=result.order_id,
+        replayed=True,
+    )
+
+
 @dataclass(slots=True)
 class TradeExecution:
     result: ExecutionResult
@@ -42,6 +60,8 @@ class ExecutionEngine:
         entry_price: float,
         stop_price: float,
         timestamp: datetime,
+        order_id: str | None = None,
+        trade_id: str | None = None,
     ) -> TradeExecution:
         if self.position_manager.has_position(symbol):
             original_position = self.position_manager.get_position(symbol)
@@ -86,21 +106,33 @@ class ExecutionEngine:
 
         order_side = "BUY" if side == "LONG" else "SELL"
 
+        order_kwargs = {} if order_id is None else {"order_id": order_id}
+
         result = self.broker.execute_market_order(
             symbol=symbol,
             side=order_side,
             quantity=decision.quantity,
             price=entry_price,
             timestamp=timestamp,
+            **order_kwargs,
         )
+
+        if result.replayed:
+            # The broker already processed this order id. Never build a
+            # position, journal row or rollback on top of an order whose
+            # earlier handling we cannot see: fail closed.
+            return TradeExecution(result=_replay_failure(result))
 
         if not result.success:
             return TradeExecution(result=result)
 
         try:
+            position_kwargs = {} if trade_id is None else {"trade_id": trade_id}
+
             opened_position = self.position_manager.open_position(
                 result=result,
                 stop_price=stop_price,
+                **position_kwargs,
             )
         except Exception as exc:
             self.broker.reverse_execution(result)
@@ -159,6 +191,7 @@ class ExecutionEngine:
         timestamp: datetime,
         quantity: float | None = None,
         exit_reason: str | None = None,
+        order_id: str | None = None,
     ) -> TradeExecution:
         position = self.position_manager.get_position(symbol)
 
@@ -221,13 +254,19 @@ class ExecutionEngine:
             else "BUY"
         )
 
+        close_order_kwargs = {} if order_id is None else {"order_id": order_id}
+
         result = self.broker.execute_market_order(
             symbol=symbol,
             side=order_side,
             quantity=close_quantity,
             price=exit_price,
             timestamp=timestamp,
+            **close_order_kwargs,
         )
+
+        if result.replayed:
+            return TradeExecution(result=_replay_failure(result))
 
         if not result.success:
             return TradeExecution(result=result)
@@ -273,9 +312,20 @@ class ExecutionEngine:
                 self.risk_manager.restore_state(
                     original_risk_state,
                 )
+
+                # Mark the undone order REVERSED in the ledger (only when it
+                # carried an id; anonymous orders have no ledger row and keep
+                # the original call shape).
+                restore_kwargs = (
+                    {}
+                    if result.order_id is None
+                    else {"reversed_order_id": result.order_id}
+                )
+
                 self.broker.restore_state(
                     cash=original_cash,
                     positions=original_positions,
+                    **restore_kwargs,
                 )
 
             raise
