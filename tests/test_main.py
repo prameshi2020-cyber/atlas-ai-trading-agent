@@ -56,9 +56,11 @@ async def test_main_wires_paper_trading_pipeline(monkeypatch):
             *,
             execution_engine,
             stop_policy,
+            defer_execution,
         ):
             created["runner_engine"] = execution_engine
             created["runner_stop_policy"] = stop_policy
+            created["runner_defer_execution"] = defer_execution
             events.append("runner_created")
 
     class FakeCoordinator:
@@ -190,6 +192,13 @@ async def test_main_wires_paper_trading_pipeline(monkeypatch):
 
     assert created["runner_engine"] is created["engine"]
 
+    # Deferred execution is wired from settings and is OFF by default.
+    assert (
+        created["runner_defer_execution"]
+        is main_module.settings.defer_execution
+    )
+    assert created["runner_defer_execution"] is False
+
     assert created["coordinator_runner"] is not None
     assert created["service_coordinator"] is not None
 
@@ -276,6 +285,7 @@ async def test_main_initializes_all_databases(monkeypatch):
             *,
             execution_engine,
             stop_policy,
+            defer_execution,
         ):
             pass
 
@@ -312,6 +322,9 @@ async def test_main_initializes_all_databases(monkeypatch):
         async def run(self):
             pass
 
+    def fake_initialize_pending_intents_database():
+        initialized["intents"] = True
+
     def fake_create_engine(
         *,
         initial_cash,
@@ -334,6 +347,11 @@ async def test_main_initializes_all_databases(monkeypatch):
         main_module,
         "initialize_position_database",
         fake_initialize_position_database,
+    )
+    monkeypatch.setattr(
+        main_module,
+        "initialize_pending_intents_database",
+        fake_initialize_pending_intents_database,
     )
     monkeypatch.setattr(
         main_module,
@@ -387,4 +405,5 @@ async def test_main_initializes_all_databases(monkeypatch):
         "database": True,
         "candles": True,
         "positions": True,
+        "intents": True,
     }

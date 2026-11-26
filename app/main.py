@@ -5,6 +5,7 @@ from app.config.settings import settings
 from app.database.models import (
     initialize_database,
     initialize_candle_database,
+    initialize_pending_intents_database,
     initialize_position_database,
 )
 from app.market.binance import BinanceProvider
@@ -16,6 +17,10 @@ from app.trading.bootstrap import create_paper_trading_engine
 from app.trading.coordinator import TradingCoordinator
 from app.trading.market_service import MarketTradingService
 from app.trading.orchestrator import TradingOrchestrator
+from app.trading.reconciliation import (
+    ReconciliationError,
+    reconcile_trading_state,
+)
 from app.trading.runner import PaperTradingRunner
 
 
@@ -34,11 +39,37 @@ async def main() -> None:
     initialize_database()
     initialize_candle_database()
     initialize_position_database()
+    initialize_pending_intents_database()
 
     # Paper trading engine only.
     engine = create_paper_trading_engine(
         initial_cash=10_000.0,
     )
+
+    if settings.defer_execution:
+        # Resolve any intent left EXECUTING by a crash, and verify that the
+        # broker, position records and journal agree, BEFORE trading starts.
+        # If they cannot be reconciled safely, abort instead of guessing.
+        try:
+            report = reconcile_trading_state(
+                broker=engine.broker,
+                position_manager=engine.position_manager,
+            )
+        except ReconciliationError as exc:
+            logging.error("Startup reconciliation failed: %s", exc)
+            raise SystemExit(
+                f"Startup aborted: trading state cannot be reconciled safely. {exc}"
+            ) from exc
+
+        for action in report.actions:
+            logging.warning(
+                "Reconciled intent %s: %s (%s)",
+                action.intent_id,
+                action.outcome,
+                action.detail,
+            )
+
+        logging.info("Deferred execution is ENABLED (defer_execution=True)")
 
     provider = BinanceProvider()
 
@@ -68,6 +99,7 @@ async def main() -> None:
         stop_policy=StopPolicy(
             atr_multiplier=1.5,
         ),
+        defer_execution=settings.defer_execution,
     )
 
     coordinator = TradingCoordinator(
