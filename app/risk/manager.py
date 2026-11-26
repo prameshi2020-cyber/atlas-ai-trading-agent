@@ -57,6 +57,19 @@ class RiskManager:
             )
         
     def _update_day(self, timestamp: datetime, equity: float | None = None) -> None:
+        """
+        Advance the UTC trading day. Time only moves FORWARD.
+
+        A timestamp that falls on an EARLIER UTC day than the current one
+        (for example an event replayed from a stale candle) is ignored: it
+        can neither move the current day backwards nor reset the daily
+        realized PnL / daily-loss bookkeeping.
+
+        When the day rolls forward, the daily baseline is the equity
+        carried by the triggering event, or, if the event carries none
+        (a realized-PnL record), the last equity observed by
+        update_equity().
+        """
         timestamp = timestamp.astimezone(timezone.utc)
         day = timestamp.date().isoformat()
 
@@ -64,10 +77,17 @@ class RiskManager:
             self.state.current_day = day
             return
 
+        if day < self.state.current_day:
+            return
+
         if day != self.state.current_day:
             self.state.current_day = day
+
             if equity is not None:
                 self.state.day_start_equity = equity
+            elif self.state.last_known_equity > 0:
+                self.state.day_start_equity = self.state.last_known_equity
+
             self.state.realized_daily_pnl = 0.0
 
     def update_equity(
@@ -81,6 +101,8 @@ class RiskManager:
             raise ValueError("equity must be greater than zero")
 
         self._update_day(timestamp, equity)
+
+        self.state.last_known_equity = equity
 
         self.state.equity_peak = max(
             self.state.equity_peak,
@@ -244,6 +266,7 @@ class RiskManager:
             current_day=state.current_day,
             halted=state.halted,
             halt_reason=state.halt_reason,
+            last_known_equity=state.last_known_equity,
         )
 
         self.save_state()
@@ -257,6 +280,7 @@ class RiskManager:
             current_day=self.state.current_day,
             halted=self.state.halted,
             halt_reason=self.state.halt_reason,
+            last_known_equity=self.state.last_known_equity,
         )
 
     def load_state(self) -> bool:
@@ -298,6 +322,11 @@ class RiskManager:
             current_day=state["current_day"],
             halted=state["halted"],
             halt_reason=state["halt_reason"],
+            last_known_equity=(
+                state["last_known_equity"]
+                if state.get("last_known_equity") is not None
+                else state["day_start_equity"]
+            ),
         )
 
         return True

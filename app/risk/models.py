@@ -33,3 +33,8 @@ class RiskState:
     current_day: Optional[str] = None
     halted: bool = False
     halt_reason: Optional[str] = None
+    # Most recent equity observed via update_equity(). It is the daily
+    # baseline when a new UTC day begins on an event that carries no
+    # equity of its own (for example the first realized-PnL close of the
+    # day). 0.0 means "never observed".
+    last_known_equity: float = 0.0
