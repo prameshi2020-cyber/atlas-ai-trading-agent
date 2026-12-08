@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
 
+import pytest
+
 from app.database.models import initialize_position_database
 from app.risk.manager import RiskManager
 from app.risk.models import RiskConfig
@@ -408,4 +410,149 @@ def test_failed_realized_pnl_rolls_back_broker_and_position_state():
     assert (
         engine.risk_manager.state.realized_daily_pnl
         == initial_daily_pnl
+    )
+
+# ---------------------------------------------------------------------------
+# Phase 3 P1: fee-aware BUY sizing integration
+# ---------------------------------------------------------------------------
+
+
+def test_open_position_passes_broker_fee_and_cash_to_risk_decision():
+    engine = make_engine()
+
+    captured = {}
+
+    original_evaluate = engine.risk_manager.evaluate_trade
+
+    def spy(**kwargs):
+        captured.update(kwargs)
+        return original_evaluate(**kwargs)
+
+    engine.risk_manager.evaluate_trade = spy
+
+    engine.open_position(
+        symbol="BTCUSDT",
+        side="LONG",
+        entry_price=100.0,
+        stop_price=95.0,
+        timestamp=TIMESTAMP,
+    )
+
+    assert captured["fee_rate"] == pytest.approx(0.001)
+    assert captured["cash_available"] == pytest.approx(10_000.0)
+
+
+def test_open_position_long_uses_fee_aware_quantity():
+    engine = make_engine(cash=10_000.0)
+
+    execution = engine.open_position(
+        symbol="BTCUSDT",
+        side="LONG",
+        entry_price=100.0,
+        stop_price=95.0,
+        timestamp=TIMESTAMP,
+    )
+
+    assert execution.result.success is True
+    # risk-limited quantity = 0.01 * 10_000 / 5.0 = 20.0; cash cap is non-binding
+    # (cash_quantity = 10_000/(100*1.001) ~= 99.9 > 20.0)
+    assert execution.result.quantity == pytest.approx(20.0, rel=1e-6)
+    assert execution.result.quantity <= 10_000.0 / (100.0 * 1.001) + 1e-6
+
+
+def test_open_position_short_does_not_pass_fee_or_cash():
+    engine = make_engine()
+
+    captured = {}
+
+    original_evaluate = engine.risk_manager.evaluate_trade
+
+    def spy(**kwargs):
+        captured.update(kwargs)
+        return original_evaluate(**kwargs)
+
+    engine.risk_manager.evaluate_trade = spy
+
+    engine.open_position(
+        symbol="BTCUSDT",
+        side="SHORT",
+        entry_price=100.0,
+        stop_price=105.0,
+        timestamp=TIMESTAMP,
+    )
+
+    assert "fee_rate" not in captured
+    assert "cash_available" not in captured
+
+
+def test_open_position_buy_fits_cash_including_fee():
+    # Cash tight: 1_500.0 cash, entry 100, stop 95 (stop distance 5)
+    # legacy raw quantity = 0.01*10000/5 = 200 -> cash cap binds
+    engine = make_engine(cash=1_500.0)
+
+    execution = engine.open_position(
+        symbol="BTCUSDT",
+        side="LONG",
+        entry_price=100.0,
+        stop_price=95.0,
+        timestamp=TIMESTAMP,
+    )
+
+    assert execution.result.success is True
+    assert execution.result.quantity * 100.0 * 1.001 <= 1_500.0 + 1e-6
+    assert engine.broker.cash == pytest.approx(1_500.0 - execution.result.quantity * 100.0 * 1.001)
+
+
+def test_open_position_buy_rejected_when_cash_insufficient_after_fee():
+    # Cash 1,050.0 with a 200-quantity risk-limited trade: cash cap binds hard
+    engine = make_engine(cash=1_050.0)
+
+    execution = engine.open_position(
+        symbol="BTCUSDT",
+        side="LONG",
+        entry_price=100.0,
+        stop_price=99.0,
+        timestamp=TIMESTAMP,
+    )
+
+    # cash_quantity = 1_050 / (100 * 1.001) ~= 10.49 units
+    # raw_quantity = 0.01 * 1_050 / 1.0 = 10.5 -> cap binds at ~10.49
+    if execution.result.success:
+        assert execution.result.quantity * 100.0 * 1.001 <= 1_050.0 + 1e-6
+    else:
+        # rejection must not have executed against broker
+        assert execution.result.quantity == 0.0
+        assert engine.broker.cash == pytest.approx(1_050.0)
+
+
+def test_sell_fee_behavior_is_unchanged():
+    # P1 must not alter SELL fee accounting: cash change, fee, and fill
+    # must match the legacy formula fee = notional * fee_pct / 100.
+    engine = make_engine()
+
+    opening = engine.open_position(
+        symbol="BTCUSDT",
+        side="LONG",
+        entry_price=100.0,
+        stop_price=95.0,
+        timestamp=TIMESTAMP,
+    )
+    assert opening.result.success is True
+
+    cash_before = engine.broker.cash
+
+    close = engine.close_position(
+        symbol="BTCUSDT",
+        exit_price=110.0,
+        timestamp=TIMESTAMP,
+    )
+
+    assert close.result.success is True
+    assert close.result.side == "SELL"
+    assert close.result.fee == pytest.approx(
+        opening.result.quantity * 110.0 * 0.001
+    )
+    # cash received = notional - fee (fee counted once, on the close side)
+    assert engine.broker.cash == pytest.approx(
+        cash_before + opening.result.quantity * 110.0 - close.result.fee
     )

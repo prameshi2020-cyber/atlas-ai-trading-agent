@@ -185,6 +185,8 @@ class RiskManager:
         entry_price: float,
         stop_price: float,
         timestamp: datetime,
+        fee_rate: float = 0.0,
+        cash_available: float | None = None,
     ) -> RiskDecision:
 
         self._validate_config()
@@ -224,6 +226,8 @@ class RiskManager:
                     risk_per_trade=self.config.risk_per_trade,
                     maximum_position_pct=self.config.maximum_position_pct,
                     minimum_position_size=self.config.minimum_position_size,
+                    fee_rate=fee_rate,
+                    cash_available=cash_available,
                 )
             )
         except ValueError as exc:

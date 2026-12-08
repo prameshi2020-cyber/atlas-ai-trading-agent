@@ -83,12 +83,22 @@ class ExecutionEngine:
             market_price=entry_price,
        )
 
-        decision = self.risk_manager.evaluate_trade(
-            equity=equity,
-            entry_price=entry_price,
-            stop_price=stop_price,
-            timestamp=timestamp,
-        )
+        if side == "LONG":
+            decision = self.risk_manager.evaluate_trade(
+                equity=equity,
+                entry_price=entry_price,
+                stop_price=stop_price,
+                timestamp=timestamp,
+                fee_rate=self.broker.fee_pct / 100.0,
+                cash_available=self.broker.cash,
+            )
+        else:
+            decision = self.risk_manager.evaluate_trade(
+                equity=equity,
+                entry_price=entry_price,
+                stop_price=stop_price,
+                timestamp=timestamp,
+            )
 
         if not decision.allowed:
             result = ExecutionResult(
