@@ -486,9 +486,30 @@ def test_open_position_short_does_not_pass_fee_or_cash():
 
 
 def test_open_position_buy_fits_cash_including_fee():
-    # Cash tight: 1_500.0 cash, entry 100, stop 95 (stop distance 5)
-    # legacy raw quantity = 0.01*10000/5 = 200 -> cash cap binds
-    engine = make_engine(cash=1_500.0)
+    # Cash cap binds: equity=1_500 (risk allows 30), but cash=1_500
+    # risk-limited quantity = 0.10 * 1_500 / 5 = 30
+    # cash-limited quantity = 1_500 / (100 * 1.001) ≈ 14.985
+    broker = PaperBroker(initial_cash=1_500.0, fee_rate=0.001)
+
+    risk_manager = RiskManager(
+        initial_equity=1_500.0,  # match broker cash to avoid drawdown halt
+        config=RiskConfig(
+            risk_per_trade=0.10,  # high enough that cash cap binds
+            maximum_position_pct=1.0,
+            minimum_position_size=0.0,
+            max_concurrent_positions=3,
+            daily_loss_limit_pct=0.05,
+            max_drawdown_pct=0.10,
+        ),
+    )
+
+    position_manager = PositionManager()
+
+    engine = ExecutionEngine(
+        broker=broker,
+        risk_manager=risk_manager,
+        position_manager=position_manager,
+    )
 
     execution = engine.open_position(
         symbol="BTCUSDT",
@@ -499,13 +520,44 @@ def test_open_position_buy_fits_cash_including_fee():
     )
 
     assert execution.result.success is True
-    assert execution.result.quantity * 100.0 * 1.001 <= 1_500.0 + 1e-6
-    assert engine.broker.cash == pytest.approx(1_500.0 - execution.result.quantity * 100.0 * 1.001)
+    # Cash cap binds: quantity ≈ 14.985
+    expected_qty = 1_500.0 / (100.0 * 1.001)
+    assert execution.result.quantity == pytest.approx(expected_qty, rel=1e-6)
+    # Broker-compatible total cost must not exceed cash (exact comparison, no tolerance)
+    notional = execution.result.quantity * 100.0
+    fee = notional * 0.10 / 100.0
+    total_cost = notional + fee
+    assert total_cost <= 1_500.0
+    assert engine.broker.cash == pytest.approx(1_500.0 - total_cost)
 
 
 def test_open_position_buy_rejected_when_cash_insufficient_after_fee():
-    # Cash 1,050.0 with a 200-quantity risk-limited trade: cash cap binds hard
-    engine = make_engine(cash=1_050.0)
+    # Fee is genuinely decisive: without fees, 1 unit costs 100.0 (affordable).
+    # With 0.1% fee, 1 unit costs 100.10 > 100.00 cash.
+    # Risk allows 0.50 * 100 / 1.0 = 50 units.
+    # Cash cap gives 100 / (100 * 1.001) ≈ 0.999 units.
+    # minimum_position_size=1.0 forces rejection since cash-limited qty < 1.0.
+    broker = PaperBroker(initial_cash=100.0, fee_rate=0.001)
+
+    risk_manager = RiskManager(
+        initial_equity=100.0,  # match broker cash to avoid drawdown halt
+        config=RiskConfig(
+            risk_per_trade=0.50,
+            maximum_position_pct=1.0,
+            minimum_position_size=1.0,  # forces rejection: cash cap gives < 1.0
+            max_concurrent_positions=3,
+            daily_loss_limit_pct=0.05,
+            max_drawdown_pct=0.10,
+        ),
+    )
+
+    position_manager = PositionManager()
+
+    engine = ExecutionEngine(
+        broker=broker,
+        risk_manager=risk_manager,
+        position_manager=position_manager,
+    )
 
     execution = engine.open_position(
         symbol="BTCUSDT",
@@ -515,14 +567,14 @@ def test_open_position_buy_rejected_when_cash_insufficient_after_fee():
         timestamp=TIMESTAMP,
     )
 
-    # cash_quantity = 1_050 / (100 * 1.001) ~= 10.49 units
-    # raw_quantity = 0.01 * 1_050 / 1.0 = 10.5 -> cap binds at ~10.49
-    if execution.result.success:
-        assert execution.result.quantity * 100.0 * 1.001 <= 1_050.0 + 1e-6
-    else:
-        # rejection must not have executed against broker
-        assert execution.result.quantity == 0.0
-        assert engine.broker.cash == pytest.approx(1_050.0)
+    # Rejected due to minimum_position_size after fee adjustment
+    assert execution.result.success is False
+    assert execution.result.quantity == 0.0
+    # Exact rejection reason from sizing
+    assert execution.result.reason == "position size below minimum"
+    # Broker state unchanged
+    assert engine.broker.cash == pytest.approx(100.00)
+    assert engine.broker.positions == {}
 
 
 def test_sell_fee_behavior_is_unchanged():
@@ -556,3 +608,132 @@ def test_sell_fee_behavior_is_unchanged():
     assert engine.broker.cash == pytest.approx(
         cash_before + opening.result.quantity * 110.0 - close.result.fee
     )
+
+
+def test_floating_point_boundary_cash_adjustment_broker_integration():
+    """
+    Integration test: the math.nextafter() step-down loop is exercised
+    through ExecutionEngine and PaperBroker.
+
+    Fixture:
+    - entry_price=100.0, fee_rate=0.005 (0.5%), fee_pct=0.5
+    - cash_available=1000.0 (via broker initial cash)
+    - risk_per_trade=0.50 (risk allows 5.0 units)
+    - maximum_position_pct=1.0
+    - minimum_position_size=0.0
+    - stop_price=99.0 (stop_distance=1.0)
+
+    Unadjusted cash_quantity = 1000 / (100 * 1.005) ≈ 9.950248...
+    But risk-limited quantity = 0.50 * 1000 / 1.0 = 500 -> cash cap binds.
+    The risk cap is non-binding (500 > 9.95).
+    The verification loop must step down if FP rounding makes total_cost > 1000.
+    """
+    broker = PaperBroker(initial_cash=1000.0, fee_rate=0.005)
+
+    risk_manager = RiskManager(
+        initial_equity=1000.0,  # match broker cash to avoid drawdown halt
+        config=RiskConfig(
+            risk_per_trade=0.50,
+            maximum_position_pct=1.0,
+            minimum_position_size=0.0,
+            max_concurrent_positions=3,
+            daily_loss_limit_pct=0.05,
+            max_drawdown_pct=0.10,
+        ),
+    )
+
+    position_manager = PositionManager()
+
+    engine = ExecutionEngine(
+        broker=broker,
+        risk_manager=risk_manager,
+        position_manager=position_manager,
+    )
+
+    execution = engine.open_position(
+        symbol="BTCUSDT",
+        side="LONG",
+        entry_price=100.0,
+        stop_price=99.0,
+        timestamp=TIMESTAMP,
+    )
+
+    # Order should be accepted (quantity > 0)
+    assert execution.result.success is True
+    assert execution.result.quantity > 0
+
+    # Broker-compatible total cost must not exceed cash (exact comparison)
+    notional = execution.result.quantity * 100.0
+    fee = notional * 0.5 / 100.0
+    total_cost = notional + fee
+    assert total_cost <= 1000.0, f"total_cost {total_cost} exceeds broker cash 1000.0"
+
+    # Broker cash must reflect the exact deduction
+    assert engine.broker.cash == pytest.approx(1000.0 - total_cost)
+    assert engine.broker.cash >= 0.0
+
+    # Verify the unadjusted candidate would have exceeded cash (proving loop ran)
+    unadjusted_qty = 1000.0 / (100.0 * 1.005)
+    unadjusted_notional = unadjusted_qty * 100.0
+    unadjusted_fee = unadjusted_notional * 0.5 / 100.0
+    unadjusted_total = unadjusted_notional + unadjusted_fee
+    # If unadjusted_total > 1000.0 due to FP, the loop must have stepped down
+    # Our returned quantity should be <= unadjusted
+    assert execution.result.quantity <= unadjusted_qty + 1e-15
+
+
+def test_floating_point_step_down_broker_integration():
+    """
+    Broker integration proving the nextafter step-down through the full path.
+
+    cash=999.99 makes the unadjusted candidate total 999.9900000000001 > cash,
+    so sizing must step down exactly once. The BUY is accepted and exact
+    broker arithmetic never exceeds the 999.99 cash.
+    """
+    import math
+
+    cash = 999.99
+    unadjusted_qty = cash / (100.0 * 1.005)
+    unadjusted_notional = unadjusted_qty * 100.0
+    unadjusted_total = unadjusted_notional + unadjusted_notional * 0.5 / 100.0
+    assert unadjusted_total > cash  # precondition: loop must run
+
+    broker = PaperBroker(initial_cash=cash, fee_rate=0.005)
+
+    risk_manager = RiskManager(
+        initial_equity=cash,  # match broker cash to avoid drawdown halt
+        config=RiskConfig(
+            risk_per_trade=0.50,
+            maximum_position_pct=1.0,
+            minimum_position_size=0.0,
+            max_concurrent_positions=3,
+            daily_loss_limit_pct=0.05,
+            max_drawdown_pct=0.10,
+        ),
+    )
+
+    engine = ExecutionEngine(
+        broker=broker,
+        risk_manager=risk_manager,
+        position_manager=PositionManager(),
+    )
+
+    execution = engine.open_position(
+        symbol="BTCUSDT",
+        side="LONG",
+        entry_price=100.0,
+        stop_price=99.0,
+        timestamp=TIMESTAMP,
+    )
+
+    assert execution.result.success is True
+    # Exactly one nextafter step-down from the cash-limited candidate
+    assert execution.result.quantity == math.nextafter(unadjusted_qty, 0.0)
+    assert execution.result.quantity < unadjusted_qty
+
+    notional = execution.result.quantity * 100.0
+    fee = notional * 0.5 / 100.0
+    total_cost = notional + fee
+    assert total_cost <= cash
+    assert engine.broker.cash == pytest.approx(cash - total_cost)
+    assert engine.broker.cash >= 0.0
