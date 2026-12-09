@@ -90,6 +90,7 @@ class ExecutionEngine:
                 stop_price=stop_price,
                 timestamp=timestamp,
                 fee_rate=self.broker.fee_pct / 100.0,
+                fee_pct=self.broker.fee_pct,
                 cash_available=self.broker.cash,
             )
         else:
