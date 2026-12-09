@@ -725,15 +725,37 @@ class PaperTradingRunner:
             closed_trade_id = close_execution.trade_id
 
         # --- open the new position ---
-        open_execution = self.execution_engine.open_position(
-            symbol=symbol,
-            side=intent.side,
-            entry_price=entry_price,
-            stop_price=stop_price,
-            timestamp=latest.timestamp,
-            order_id=f"{intent.intent_id}:open",
-            trade_id=intent.intent_id,
-        )
+        open_execution: TradeExecution | None = None
+        try:
+            open_execution = self.execution_engine.open_position(
+                symbol=symbol,
+                side=intent.side,
+                entry_price=entry_price,
+                stop_price=stop_price,
+                timestamp=latest.timestamp,
+                order_id=f"{intent.intent_id}:open",
+                trade_id=intent.intent_id,
+            )
+        except (ValueError, TypeError) as exc:
+            # Catch expected validation errors (e.g., zero equity) so the intent
+            # is marked FAILED instead of being left EXECUTING.
+            reason = f"open position failed: {exc}"
+            if closed_trade_id is not None:
+                reason = (
+                    f"reversal close completed (trade {closed_trade_id}); "
+                    f"open rejected: {reason}"
+                )
+            self._finish_intent(
+                intent.intent_id,
+                "FAILED",
+                reason,
+                closed_trade_id=closed_trade_id,
+            )
+            return RunnerResult(
+                action="INTENT_FAILED",
+                execution=None,
+                reason=reason,
+            )
 
         if open_execution.result.replayed:
             return RunnerResult(
