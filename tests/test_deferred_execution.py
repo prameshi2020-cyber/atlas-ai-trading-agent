@@ -985,6 +985,93 @@ def test_parity_stop_on_a_later_bar_matches_backtest():
     assert_same_trade(backtest_trades[0], paper_rows[0])
 
 
+# ---------------------------------------------------------------------------
+# Zero-equity deferred execution regression
+# ---------------------------------------------------------------------------
+
+
+def test_zero_equity_long_deferred_intent_does_not_remain_executing():
+    """
+    Zero-equity LONG attempt should mark intent FAILED, not leave it EXECUTING.
+
+    This test reproduces the actual zero-equity validation path by setting
+    broker cash to 0 after persisting the intent, which causes
+    RiskManager.update_equity() to raise ValueError("equity must be greater than zero").
+    The runner's exception handler should catch this and mark the intent FAILED.
+    """
+    # Start with normal cash
+    broker = PaperBroker(initial_cash=10_000.0, fee_rate=0.001)
+
+    risk_manager = RiskManager(
+        initial_equity=10_000.0,
+        config=RiskConfig(
+            risk_per_trade=0.01,
+            maximum_position_pct=1.0,
+            minimum_position_size=0.0,
+            max_concurrent_positions=3,
+            daily_loss_limit_pct=0.05,
+            max_drawdown_pct=0.10,
+        ),
+    )
+
+    initialize_trade_journal()
+
+    runner = PaperTradingRunner(
+        execution_engine=ExecutionEngine(
+            broker=broker,
+            risk_manager=risk_manager,
+            position_manager=PositionManager(),
+        ),
+        stop_policy=StopPolicy(atr_multiplier=1.5),
+        defer_execution=True,
+    )
+
+    # Persist a LONG intent
+    result = runner.process_candles(
+        symbol="BTCUSDT",
+        candles=[CALM[0]],
+        strategy=Sides("LONG"),
+        timestamp=CALM[0]["timestamp"],
+    )
+    assert result.action == "PERSISTED_INTENT"
+
+    # Simulate broker equity dropping to zero before execution
+    # (e.g., all cash consumed by other positions, or market move)
+    # Directly manipulate broker cash to 0 - this will cause
+    # broker.equity() to return 0, triggering ValueError in RiskManager
+    runner.execution_engine.broker.cash = 0.0
+
+    # Execute the intent on the successor candle - should FAIL due to zero equity
+    result = runner.process_candles(
+        symbol="BTCUSDT",
+        candles=[CALM[0], CALM[1]],
+        strategy=Sides("FLAT"),
+        timestamp=CALM[1]["timestamp"],
+    )
+
+    # The runner should return INTENT_FAILED
+    assert result.action == "INTENT_FAILED"
+
+    # Intent should be FAILED, not EXECUTING
+    stuck = intent_manager.load_pending_intents(status="EXECUTING")
+    assert len(stuck) == 0, "no intent should remain EXECUTING"
+
+    failed = intent_manager.load_pending_intents(status="FAILED")
+    assert len(failed) == 1
+    assert failed[0].status == "FAILED"
+    # The failure reason should indicate the open position failed due to equity validation
+    assert "open position failed" in failed[0].reason.lower()
+    assert "equity" in failed[0].reason.lower()
+
+    # No position should have been created
+    assert get_position(runner) is None
+    # Broker cash should remain at 0 (no order executed)
+    assert broker.cash == 0.0
+    # No broker orders should have been placed
+    from app.database.models import load_broker_orders
+    assert load_broker_orders() == []
+
+
 def test_parity_entry_bar_stop_matches_backtest():
     bars = [
         bar(0, 100.0, 100.0, 100.0, 100.0),
