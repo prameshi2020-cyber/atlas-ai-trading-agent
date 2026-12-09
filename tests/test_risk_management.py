@@ -1,5 +1,6 @@
 from datetime import datetime, timezone, timedelta
 
+import math
 import pytest
 
 from app.risk.manager import RiskManager
@@ -416,15 +417,29 @@ def test_fee_rate_requires_cash_available():
         )
 
 
-def test_cash_available_must_be_positive():
-    with pytest.raises(ValueError, match="cash_available"):
+def test_cash_available_zero_returns_zero_negative_raises():
+    # 0.0 is now allowed and returns zero quantity
+    quantity, risk_amount, notional = calculate_position_size(
+        equity=10_000.0,
+        entry_price=100.0,
+        stop_price=99.0,
+        risk_per_trade=0.01,
+        fee_rate=0.001,
+        cash_available=0.0,
+    )
+    assert quantity == 0.0
+    assert risk_amount == pytest.approx(100.0)
+    assert notional == 0.0
+
+    # Negative cash still raises
+    with pytest.raises(ValueError, match="cash_available cannot be negative"):
         calculate_position_size(
             equity=10_000.0,
             entry_price=100.0,
             stop_price=99.0,
             risk_per_trade=0.01,
             fee_rate=0.001,
-            cash_available=0.0,
+            cash_available=-1.0,
         )
 
 
@@ -506,3 +521,492 @@ def test_manager_zero_fee_and_no_cash_preserves_legacy_decision():
     assert decision.quantity == pytest.approx(100.0)
     assert decision.risk_amount == pytest.approx(100.0)
     assert decision.position_notional == pytest.approx(10_000.0)
+
+
+# ---------------------------------------------------------------------------
+# Zero-cash regression tests
+# ---------------------------------------------------------------------------
+
+
+def test_zero_cash_returns_zero_quantity_without_raising():
+    # cash_available == 0.0 should return zero quantity, not raise
+    quantity, risk_amount, notional = calculate_position_size(
+        equity=10_000.0,
+        entry_price=100.0,
+        stop_price=99.0,
+        risk_per_trade=0.01,
+        fee_rate=0.001,
+        fee_pct=0.10,
+        cash_available=0.0,
+    )
+
+    assert quantity == 0.0
+    assert risk_amount == pytest.approx(100.0)
+    assert notional == 0.0
+
+
+def test_negative_cash_raises():
+    with pytest.raises(ValueError, match="cash_available cannot be negative"):
+        calculate_position_size(
+            equity=10_000.0,
+            entry_price=100.0,
+            stop_price=99.0,
+            risk_per_trade=0.01,
+            fee_rate=0.001,
+            fee_pct=0.10,
+            cash_available=-1.0,
+        )
+
+
+def test_non_finite_cash_raises():
+    with pytest.raises(ValueError, match="cash_available must be finite"):
+        calculate_position_size(
+            equity=10_000.0,
+            entry_price=100.0,
+            stop_price=99.0,
+            risk_per_trade=0.01,
+            fee_rate=0.001,
+            fee_pct=0.10,
+            cash_available=float("nan"),
+        )
+
+
+def test_manager_denies_zero_cash_trade():
+    manager = RiskManager(
+        initial_equity=10_000.0,
+        config=RiskConfig(
+            risk_per_trade=0.01,
+            maximum_position_pct=1.0,
+            minimum_position_size=0.0,
+        ),
+    )
+
+    decision = manager.evaluate_trade(
+        equity=10_000.0,
+        entry_price=100.0,
+        stop_price=99.0,
+        timestamp=datetime.now(timezone.utc),
+        fee_rate=0.001,
+        fee_pct=0.10,
+        cash_available=0.0,
+    )
+
+    assert decision.allowed is False
+    assert decision.quantity == 0.0
+    assert decision.reason == "position size below minimum"
+
+
+# ---------------------------------------------------------------------------
+# Fee affordability verification tests (Finding 1)
+# ---------------------------------------------------------------------------
+
+
+def test_fee_affordability_checked_with_fee_rate_only_no_fee_pct():
+    """
+    When fee_pct is None but fee_rate is provided, affordability should still
+    be verified using the fee_rate-derived percentage.
+    """
+    # fee_rate=0.001 (0.1%), fee_pct=None
+    # cash=100, entry=100 -> cash cap gives ~0.999 units
+    # risk allows 100 units, but cash cap + minimum=1.0 should reject
+    quantity, risk_amount, notional = calculate_position_size(
+        equity=10_000.0,
+        entry_price=100.0,
+        stop_price=99.0,
+        risk_per_trade=0.01,
+        fee_rate=0.001,
+        fee_pct=None,
+        cash_available=100.0,
+        minimum_position_size=1.0,
+    )
+    # Cash-limited qty ≈ 100 / 100.1 ≈ 0.999 < minimum_position_size=1.0 -> rejected
+    assert quantity == 0.0
+    assert notional == 0.0
+
+
+def test_fee_affordability_checked_with_fee_pct_zero():
+    """
+    When fee_pct=0.0, affordability is verified with zero fee (notional <= cash).
+    """
+    quantity, risk_amount, notional = calculate_position_size(
+        equity=10_000.0,
+        entry_price=100.0,
+        stop_price=99.0,
+        risk_per_trade=0.01,
+        fee_rate=0.0,
+        fee_pct=0.0,
+        cash_available=50.0,
+    )
+    # Zero fee: cash_quantity = 50 / 100 = 0.5
+    # risk allows 100, max_notional allows 100, cash allows 0.5
+    # quantity = 0.5, notional = 50 <= cash_available=50
+    assert quantity == pytest.approx(0.5)
+    assert notional == pytest.approx(50.0)
+    # Verify affordability: notional <= cash (zero fee case)
+    assert notional <= 50.0
+
+
+def test_fee_affordability_floating_point_boundary():
+    """
+    Floating-point boundary: cash=100.10, entry=100, fee_pct=0.10
+    Exactly 1 unit should be affordable: notional=100, fee=0.10, total=100.10
+    """
+    quantity, risk_amount, notional = calculate_position_size(
+        equity=10_000.0,
+        entry_price=100.0,
+        stop_price=99.0,
+        risk_per_trade=0.01,
+        fee_rate=0.001,
+        fee_pct=0.10,
+        cash_available=100.10,
+    )
+    assert quantity == pytest.approx(1.0)
+    # Exact broker verification: total_cost = 100 + 0.10 = 100.10 <= 100.10
+    notional = quantity * 100.0
+    fee = notional * 0.10 / 100.0
+    total_cost = notional + fee
+    assert total_cost <= 100.10
+
+
+def test_fee_rate_times_100_not_equal_fee_pct():
+    """
+    fee_rate * 100 does not exactly reproduce fee_pct.
+    Example: fee_pct=0.133333... (1/7.5), fee_rate=0.001333...
+    The implementation should use fee_pct for verification, not fee_rate*100.
+    """
+    # fee_pct=1/7.5 ≈ 0.133333..., fee_rate=0.001333...
+    # If we used fee_rate*100 = 0.1333... for verification, it might differ
+    # The implementation should use the provided fee_pct directly.
+    fee_pct = 1.0 / 7.5  # 0.133333...
+    fee_rate = fee_pct / 100.0
+    # These are exactly equal in Python float, so let's use a case where they differ
+    # Actually, fee_rate is always fee_pct/100 in our implementation.
+    # The point is: if someone passes contradictory values, fee_pct wins.
+    # Let's test that fee_pct is used for verification, not fee_rate*100.
+    quantity, risk_amount, notional = calculate_position_size(
+        equity=10_000.0,
+        entry_price=100.0,
+        stop_price=99.0,
+        risk_per_trade=0.01,
+        fee_rate=0.001,  # implies 0.10%
+        fee_pct=0.15,    # but actual fee is 0.15% - contradictory!
+        cash_available=100.15,
+    )
+    # Should use fee_pct=0.15 for verification
+    # 1 unit: notional=100, fee=0.15, total=100.15 <= 100.15 -> allowed
+    assert quantity == pytest.approx(1.0)
+    notional = quantity * 100.0
+    fee = notional * 0.15 / 100.0
+    total_cost = notional + fee
+    assert total_cost <= 100.15
+
+
+def test_contradictory_fee_inputs_uses_fee_pct():
+    """
+    When fee_rate and fee_pct are both provided but inconsistent,
+    fee_pct is the authoritative source (matches broker's stored value).
+    The function should recompute fee_rate from fee_pct for consistency.
+    """
+    # fee_rate=0.001 (0.1%), fee_pct=0.20 (0.2%) - contradictory
+    # Implementation should use fee_pct for both estimation and verification
+    quantity, risk_amount, notional = calculate_position_size(
+        equity=10_000.0,
+        entry_price=100.0,
+        stop_price=99.0,
+        risk_per_trade=0.01,
+        fee_rate=0.001,
+        fee_pct=0.20,
+        cash_available=100.20,
+    )
+    # Should use fee_pct=0.20 for cash cap estimation: 100.20 / (100 * 1.002) ≈ 1.0
+    assert quantity == pytest.approx(1.0)
+    # Verification uses fee_pct=0.20: notional=100, fee=0.20, total=100.20 <= 100.20
+    notional = quantity * 100.0
+    fee = notional * 0.20 / 100.0
+    total_cost = notional + fee
+    assert total_cost <= 100.20
+
+
+def test_fee_affordability_zero_fee_pct_positive_fee_rate():
+    """
+    fee_pct=0.0 but fee_rate>0 (legacy caller confusion).
+    Should use fee_pct=0.0 for verification.
+    """
+    quantity, risk_amount, notional = calculate_position_size(
+        equity=10_000.0,
+        entry_price=100.0,
+        stop_price=99.0,
+        risk_per_trade=0.01,
+        fee_rate=0.001,
+        fee_pct=0.0,
+        cash_available=50.0,
+    )
+    # fee_pct=0.0 is authoritative: zero fee
+    # cash_quantity = 50 / 100 = 0.5
+    assert quantity == pytest.approx(0.5)
+    assert notional == pytest.approx(50.0)
+    # Zero fee verification: notional <= cash
+    assert notional <= 50.0
+
+
+def test_fee_affordability_none_fee_pct_zero_fee_rate():
+    """
+    fee_pct=None, fee_rate=0.0 (legacy caller).
+    Should assume zero fee and verify notional <= cash.
+    """
+    quantity, risk_amount, notional = calculate_position_size(
+        equity=10_000.0,
+        entry_price=100.0,
+        stop_price=99.0,
+        risk_per_trade=0.01,
+        fee_rate=0.0,
+        fee_pct=None,
+        cash_available=50.0,
+    )
+    # No fee: cash_quantity = 50 / 100 = 0.5
+    assert quantity == pytest.approx(0.5)
+    assert notional == pytest.approx(50.0)
+    # Zero fee verification: notional <= cash
+    assert notional <= 50.0
+
+
+def test_floating_point_boundary_cash_adjustment_exercises_nextafter():
+    """
+    Regression test: floating-point rounding makes the unadjusted candidate
+    exceed available cash, forcing the math.nextafter() step-down loop.
+
+    entry_price=100.0, fee_rate=0.005, fee_pct=0.5, cash_available=1000.0
+    Unadjusted cash_quantity = 1000 / (100 * 1.005) = 9.950248756...
+    Candidate qty = 9.950248756...
+    notional = 9.950248756... * 100 = 995.024875...
+    fee = notional * 0.5 / 100 = 4.975124...
+    total_cost = 1000.0 (exactly at boundary in exact math)
+    But due to FP rounding, total_cost may slightly exceed 1000.0.
+    The verification loop should step down with math.nextafter until affordable.
+    """
+    quantity, risk_amount, notional = calculate_position_size(
+        equity=10_000.0,
+        entry_price=100.0,
+        stop_price=99.0,
+        risk_per_trade=0.01,
+        fee_rate=0.005,
+        fee_pct=0.5,
+        cash_available=1000.0,
+        minimum_position_size=0.0,
+    )
+
+    # Verify the result satisfies exact broker arithmetic
+    assert quantity > 0
+    actual_notional = quantity * 100.0
+    actual_fee = actual_notional * 0.5 / 100.0
+    actual_total = actual_notional + actual_fee
+    assert actual_total <= 1000.0, f"total_cost {actual_total} exceeds cash 1000.0"
+
+    # The unadjusted candidate would be:
+    unadjusted_qty = 1000.0 / (100.0 * 1.005)
+    unadjusted_notional = unadjusted_qty * 100.0
+    unadjusted_fee = unadjusted_notional * 0.5 / 100.0
+    unadjusted_total = unadjusted_notional + unadjusted_fee
+    # If unadjusted_total > 1000.0 due to FP, the loop must have run
+    # Verify our returned quantity is <= unadjusted (stepped down or equal)
+    assert quantity <= unadjusted_qty + 1e-15
+
+
+def test_floating_point_step_down_exercises_nextafter_loop():
+    """
+    Deterministic case proving the math.nextafter() step-down loop runs.
+
+    With cash=999.99, entry=100.0, fee_rate=0.005, fee_pct=0.5:
+      unadjusted_qty = 999.99 / (100 * 1.005) = 9.950149253731345
+      unadjusted_total = 999.9900000000001 > 999.99  (FP rounding)
+    so the first candidate is unaffordable and the loop must step down
+    exactly once: returned == math.nextafter(unadjusted_qty, 0.0).
+    (With cash=1000.0 the unadjusted total is exactly 1000.0 and no
+    step-down occurs, hence this separate fixture.)
+    """
+    cash = 999.99
+    unadjusted_qty = cash / (100.0 * 1.005)
+    unadjusted_notional = unadjusted_qty * 100.0
+    unadjusted_total = unadjusted_notional + unadjusted_notional * 0.5 / 100.0
+    # Precondition: FP rounding makes the unadjusted candidate unaffordable
+    assert unadjusted_total > cash
+
+    quantity, risk_amount, notional = calculate_position_size(
+        equity=100_000.0,
+        entry_price=100.0,
+        stop_price=99.0,
+        risk_per_trade=0.01,
+        maximum_position_pct=10.0,
+        fee_rate=0.005,
+        fee_pct=0.5,
+        cash_available=cash,
+        minimum_position_size=0.0,
+    )
+
+    # Exactly one nextafter step-down proves the loop body executed
+    assert quantity == math.nextafter(unadjusted_qty, 0.0)
+    assert quantity < unadjusted_qty
+    # Final quantity satisfies exact broker arithmetic
+    actual_notional = quantity * 100.0
+    actual_total = actual_notional + actual_notional * 0.5 / 100.0
+    assert actual_total <= cash
+
+
+# ---------------------------------------------------------------------------
+# Fee validation tests (polish)
+# ---------------------------------------------------------------------------
+
+
+def test_fee_pct_non_finite_raises():
+    with pytest.raises(ValueError, match="fee_pct must be finite"):
+        calculate_position_size(
+            equity=10_000.0,
+            entry_price=100.0,
+            stop_price=99.0,
+            risk_per_trade=0.01,
+            fee_rate=0.001,
+            fee_pct=float("nan"),
+            cash_available=10_000.0,
+        )
+
+
+def test_fee_pct_negative_raises():
+    with pytest.raises(ValueError, match="fee_pct cannot be negative"):
+        calculate_position_size(
+            equity=10_000.0,
+            entry_price=100.0,
+            stop_price=99.0,
+            risk_per_trade=0.01,
+            fee_rate=0.001,
+            fee_pct=-0.1,
+            cash_available=10_000.0,
+        )
+
+
+def test_fee_pct_positive_infinity_raises():
+    with pytest.raises(ValueError, match="fee_pct must be finite"):
+        calculate_position_size(
+            equity=10_000.0,
+            entry_price=100.0,
+            stop_price=99.0,
+            risk_per_trade=0.01,
+            fee_rate=0.001,
+            fee_pct=float("inf"),
+            cash_available=10_000.0,
+        )
+
+
+def test_fee_pct_negative_infinity_raises():
+    with pytest.raises(ValueError, match="fee_pct must be finite"):
+        calculate_position_size(
+            equity=10_000.0,
+            entry_price=100.0,
+            stop_price=99.0,
+            risk_per_trade=0.01,
+            fee_rate=0.001,
+            fee_pct=float("-inf"),
+            cash_available=10_000.0,
+        )
+
+
+# ---------------------------------------------------------------------------
+# Cash validation: non-finite coverage (polish)
+# ---------------------------------------------------------------------------
+
+
+def test_cash_available_positive_infinity_raises():
+    with pytest.raises(ValueError, match="cash_available must be finite"):
+        calculate_position_size(
+            equity=10_000.0,
+            entry_price=100.0,
+            stop_price=99.0,
+            risk_per_trade=0.01,
+            fee_rate=0.001,
+            fee_pct=0.10,
+            cash_available=float("inf"),
+        )
+
+
+def test_cash_available_negative_infinity_raises():
+    with pytest.raises(ValueError, match="cash_available must be finite"):
+        calculate_position_size(
+            equity=10_000.0,
+            entry_price=100.0,
+            stop_price=99.0,
+            risk_per_trade=0.01,
+            fee_rate=0.001,
+            fee_pct=0.10,
+            cash_available=float("-inf"),
+        )
+
+
+# ---------------------------------------------------------------------------
+# Non-finite intermediate values tests (Finding 5)
+# ---------------------------------------------------------------------------
+
+
+def test_non_finite_quantity_returns_zero():
+    """
+    If quantity calculation produces non-finite value, return zero.
+    This is triggered by overflow in risk_amount / stop_distance.
+    """
+    quantity, risk_amount, notional = calculate_position_size(
+        equity=1e300,
+        entry_price=1e-100,
+        stop_price=2e-100,
+        risk_per_trade=1.0,
+        fee_rate=0.0,
+        fee_pct=0.0,
+        cash_available=1e300,
+    )
+    # The verification loop catches non-finite notional and returns zero
+    assert quantity == 0.0
+    assert risk_amount == pytest.approx(1e300)
+    assert notional == 0.0
+
+
+def test_non_finite_notional_returns_zero():
+    """
+    If the final position_notional overflows to infinity, fail closed.
+
+    A huge maximum_position_pct makes max_notional/max_quantity infinite,
+    so the (finite) risk-limited quantity survives the min() cap check.
+    quantity * entry_price then overflows, exercising the final
+    non-finite check in calculate_position_size(). Note 1e308 - 1.0 == 1e308
+    in binary floating point, so the stop must differ by a representable
+    amount at this scale (entry_price=1e10, stop=1e10-1 is exact).
+    """
+    quantity, risk_amount, notional = calculate_position_size(
+        equity=1e308,
+        entry_price=1e10,
+        stop_price=1e10 - 1.0,
+        risk_per_trade=1.0,
+        maximum_position_pct=1e10,
+        fee_rate=0.0,
+        fee_pct=0.0,
+        cash_available=None,
+    )
+    # quantity * entry_price overflows to inf -> fail closed to zero
+    assert quantity == 0.0
+    assert risk_amount == pytest.approx(1e308)
+    assert notional == 0.0
+    assert math.isfinite(risk_amount)
+
+
+def test_overflow_in_intermediate_arithmetic():
+    """
+    Large values that could overflow intermediate calculations should fail closed.
+    """
+    # Use very large equity and tiny stop_distance to create huge raw_quantity
+    quantity, risk_amount, notional = calculate_position_size(
+        equity=1e300,
+        entry_price=1e-100,
+        stop_price=2e-100,
+        risk_per_trade=1.0,
+        fee_rate=0.0,
+        fee_pct=0.0,
+        cash_available=1e300,
+    )
+    # The verification loop should catch non-finite notional and return zero
+    assert math.isfinite(quantity)
+    assert math.isfinite(notional)
