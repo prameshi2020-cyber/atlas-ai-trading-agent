@@ -14,7 +14,7 @@ from app.risk.manager import RiskManager
 from app.risk.models import RiskConfig
 from app.trading.bootstrap import create_paper_trading_engine
 from app.trading.broker import PaperBroker
-from app.trading.execution import ExecutionEngine
+from app.trading.execution import ExecutionEngine, verify_holdings_consistency
 from app.trading.intent_manager import load_pending_intents
 from app.trading.journal import initialize_trade_journal
 from app.trading.models import Position
@@ -23,6 +23,7 @@ from app.trading.price_provider import (
     DatabaseMarkPriceProvider,
     MarkQuote,
     PortfolioEquityError,
+    timeframe_delta,
 )
 from app.trading.reconciliation import reconcile_trading_state
 from app.trading.runner import PaperTradingRunner
@@ -925,9 +926,9 @@ def test_bootstrap_restores_pm_positions_without_persisted_broker_state():
     assert engine.position_manager.get_position("BTCUSDT") is not None
     assert engine.broker.positions == {}
 
-    # Documented semantics: restored positions remain closable through
-    # the normal close path (which never cross-checks holdings), but
-    # NEW ENTRIES are rejected until broker/PositionManager holdings
+    # Documented semantics: a close is refused while the broker holding
+    # for that symbol disagrees with its PositionManager record (here
+    # the broker is flat), and NEW ENTRIES are rejected until holdings
     # agree again. Bootstrap reconstructs neither broker holdings nor
     # cash/account state to force agreement.
     with pytest.raises(PortfolioEquityError, match="holdings mismatch"):
@@ -1106,3 +1107,339 @@ def test_deferred_reversal_close_preserved_when_open_fails_on_missing_mark():
     order_ids = [order["order_id"] for order in load_broker_orders()]
     assert any(str(order_id).endswith(":close") for order_id in order_ids)
     assert not any(str(order_id).endswith(":open") for order_id in order_ids)
+
+
+# ---------------------------------------------------------------------------
+# Final corrections: timestamp validation with max_mark_age=None
+# ---------------------------------------------------------------------------
+
+
+def test_naive_evaluation_timestamp_rejected_with_open_other_position():
+    engine = make_engine(provider=None, max_mark_age=None)
+    seed_long_position(engine)
+    state_before = deepcopy(engine.risk_manager.state)
+
+    with pytest.raises(PortfolioEquityError, match="timezone-aware timestamp"):
+        open_long(
+            engine,
+            symbol="ETHUSDT",
+            timestamp=NOW.replace(tzinfo=None),
+        )
+
+    assert load_broker_orders() == []
+    assert engine.position_manager.get_position("ETHUSDT") is None
+    assert engine.risk_manager.state == state_before
+
+
+def test_naive_evaluation_timestamp_rejected_flat_book():
+    engine = make_engine(provider=None, max_mark_age=None)
+
+    with pytest.raises(PortfolioEquityError, match="timezone-aware timestamp"):
+        open_long(
+            engine,
+            symbol="BTCUSDT",
+            timestamp=NOW.replace(tzinfo=None),
+        )
+
+    assert load_broker_orders() == []
+    assert engine.position_manager.get_position("BTCUSDT") is None
+
+
+@pytest.mark.parametrize(
+    "quote_timestamp",
+    [
+        NOW.replace(tzinfo=None),  # naive
+        NOW + timedelta(seconds=1),  # future
+        "not-a-datetime",  # not a datetime at all
+    ],
+)
+def test_mark_quote_timestamp_validation_with_no_max_mark_age(quote_timestamp):
+    # max_mark_age=None disables staleness only: naive and future mark
+    # timestamps must still fail closed.
+    provider = StaticMarkPriceProvider(
+        {"BTCUSDT": MarkQuote(price=100.0, timestamp=quote_timestamp)}
+    )
+    engine = make_engine(provider=provider, max_mark_age=None)
+    seed_long_position(engine)
+
+    assert_fail_closed(engine)
+
+
+def test_mark_quote_at_evaluation_time_accepted_with_no_max_mark_age():
+    provider = StaticMarkPriceProvider(
+        {"BTCUSDT": MarkQuote(price=100.0, timestamp=NOW)}
+    )
+    engine = make_engine(provider=provider, max_mark_age=None)
+    seed_long_position(engine)
+
+    assert open_long(engine, symbol="ETHUSDT").result.success
+
+
+def test_ancient_mark_accepted_with_no_max_mark_age():
+    # Staleness is the only limit max_mark_age=None disables.
+    provider = StaticMarkPriceProvider(
+        {
+            "BTCUSDT": MarkQuote(
+                price=100.0, timestamp=NOW - timedelta(days=365)
+            )
+        }
+    )
+    engine = make_engine(provider=provider, max_mark_age=None)
+    seed_long_position(engine)
+
+    assert open_long(engine, symbol="ETHUSDT").result.success
+
+
+# ---------------------------------------------------------------------------
+# Final corrections: timeframe validation
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "0m",
+        "0s",
+        "0h",
+        "0d",
+        "",
+        "m",
+        "1",
+        "1x",
+        "-1m",
+        "1.5m",
+        " 1m",
+        "1m ",
+        "1M",
+        None,
+        5,
+    ],
+)
+def test_timeframe_delta_rejects_zero_and_malformed(bad):
+    with pytest.raises(ValueError):
+        timeframe_delta(bad)
+
+
+@pytest.mark.parametrize(
+    "good,expected",
+    [
+        ("1s", timedelta(seconds=1)),
+        ("5m", timedelta(minutes=5)),
+        ("1h", timedelta(hours=1)),
+        ("2d", timedelta(days=2)),
+        ("90m", timedelta(minutes=90)),
+    ],
+)
+def test_timeframe_delta_accepts_valid(good, expected):
+    assert timeframe_delta(good) == expected
+
+
+def test_database_provider_rejects_zero_timeframe():
+    with pytest.raises(ValueError):
+        DatabaseMarkPriceProvider(timeframe="0m")
+
+
+# ---------------------------------------------------------------------------
+# Final corrections: broker cash/quantity input validation
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("cash", [True, False, "1000.0", None, [1000.0]])
+def test_portfolio_equity_rejects_invalid_cash(cash):
+    broker = PaperBroker(initial_cash=1_000.0)
+    broker.cash = cash
+
+    with pytest.raises(PortfolioEquityError):
+        broker.portfolio_equity(mark_prices={})
+
+
+@pytest.mark.parametrize("quantity", [True, False, "50.0", None, [50.0]])
+def test_portfolio_equity_rejects_invalid_quantity(quantity):
+    broker = PaperBroker(initial_cash=1_000.0)
+    broker.positions["BTCUSDT"] = quantity
+
+    with pytest.raises(PortfolioEquityError):
+        broker.portfolio_equity(mark_prices={"BTCUSDT": 100.0})
+
+
+def test_portfolio_equity_accepts_int_cash_and_quantity():
+    broker = PaperBroker(initial_cash=1_000)
+    broker.positions["BTCUSDT"] = 2
+
+    assert broker.portfolio_equity(mark_prices={"BTCUSDT": 100}) == 1_200.0
+
+
+@pytest.mark.parametrize(
+    "quantity",
+    ["50.0", True, False, None, math.nan, math.inf, -math.inf],
+)
+def test_verify_holdings_consistency_rejects_malformed_broker_quantities(
+    quantity,
+):
+    broker = PaperBroker(initial_cash=1_000.0)
+    broker.positions["BTCUSDT"] = quantity
+
+    with pytest.raises(PortfolioEquityError):
+        verify_holdings_consistency(broker, PositionManager())
+
+
+def test_verify_holdings_consistency_rejects_string_quantity_on_entry():
+    engine = make_engine(provider=StaticMarkPriceProvider({}))
+    engine.broker.positions["BTCUSDT"] = "50.0"
+
+    assert_fail_closed(engine, message="must be numeric")
+
+
+# ---------------------------------------------------------------------------
+# Final corrections: same-symbol exit consistency
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("broker_quantity", [40.0, 60.0, 0.0, -50.0])
+def test_close_refused_when_broker_quantity_disagrees_with_record(
+    broker_quantity,
+):
+    engine = make_engine(provider=StaticMarkPriceProvider({}))
+    seed_long_position(engine)  # PositionManager record: LONG 50.0
+    engine.broker.positions["BTCUSDT"] = broker_quantity
+    cash_before = engine.broker.cash
+    state_before = deepcopy(engine.risk_manager.state)
+
+    result = engine.close_position(
+        symbol="BTCUSDT", exit_price=110.0, timestamp=NOW
+    )
+
+    assert result.result.success is False
+    assert "holdings mismatch" in result.result.reason
+    assert engine.position_manager.get_position("BTCUSDT") is not None
+    assert engine.broker.positions["BTCUSDT"] == broker_quantity
+    assert engine.broker.cash == cash_before
+    assert engine.risk_manager.state == state_before
+    assert load_broker_orders() == []
+
+
+def test_close_refused_when_broker_holding_missing():
+    engine = make_engine(provider=StaticMarkPriceProvider({}))
+    seed_long_position(engine)
+    del engine.broker.positions["BTCUSDT"]
+
+    result = engine.close_position(
+        symbol="BTCUSDT", exit_price=110.0, timestamp=NOW
+    )
+
+    assert result.result.success is False
+    assert "holdings mismatch" in result.result.reason
+    assert engine.position_manager.get_position("BTCUSDT") is not None
+    assert load_broker_orders() == []
+
+
+def test_partial_close_refused_when_broker_quantity_disagrees():
+    engine = make_engine(provider=StaticMarkPriceProvider({}))
+    seed_long_position(engine)
+    engine.broker.positions["BTCUSDT"] = 40.0
+
+    result = engine.close_position(
+        symbol="BTCUSDT", exit_price=110.0, timestamp=NOW, quantity=10.0
+    )
+
+    assert result.result.success is False
+    assert "holdings mismatch" in result.result.reason
+    assert engine.position_manager.get_position("BTCUSDT") is not None
+    assert load_broker_orders() == []
+
+
+def test_close_not_blocked_by_other_symbol_mismatch_or_missing_mark():
+    # Exit consistency is same-symbol only: another symbol with a
+    # broker-only holding (and no available mark) must not block the
+    # BTCUSDT exit when BTCUSDT holdings agree.
+    provider = StaticMarkPriceProvider({})
+    engine = make_engine(provider=provider)
+    seed_long_position(engine)
+    engine.broker.positions["ETHUSDT"] = 10.0
+
+    result = engine.close_position(
+        symbol="BTCUSDT", exit_price=110.0, timestamp=NOW
+    )
+
+    assert result.result.success
+    assert engine.position_manager.get_position("BTCUSDT") is None
+    assert provider.requested == []
+
+
+def test_short_close_succeeds_when_holdings_match():
+    engine = make_engine(provider=StaticMarkPriceProvider({}))
+    engine.broker.cash += 5_000.0
+    engine.broker.positions["BTCUSDT"] = -50.0
+    engine.position_manager.restore_position(
+        Position(
+            symbol="BTCUSDT",
+            side="SHORT",
+            quantity=50.0,
+            entry_price=100.0,
+            entry_time=NOW,
+            trade_id="seed-short",
+        )
+    )
+    engine.risk_manager.restore_open_positions(1)
+
+    result = engine.close_position(
+        symbol="BTCUSDT", exit_price=90.0, timestamp=NOW
+    )
+
+    assert result.result.success
+    assert engine.position_manager.get_position("BTCUSDT") is None
+
+
+def test_deferred_reversal_close_refused_on_same_symbol_mismatch():
+    provider = StaticMarkPriceProvider(
+        {"BTCUSDT": MarkQuote(price=100.0, timestamp=NOW)}
+    )
+    engine = make_engine(provider=provider)
+
+    short = engine.open_position(
+        symbol="ETHUSDT",
+        side="SHORT",
+        entry_price=100.0,
+        stop_price=102.0,
+        timestamp=NOW,
+    )
+    assert short.result.success
+    # Broker ETHUSDT holding now disagrees with the SHORT 50.0 record.
+    engine.broker.positions["ETHUSDT"] = -40.0
+    orders_before = load_broker_orders()
+
+    runner = PaperTradingRunner(
+        execution_engine=engine,
+        stop_policy=StopPolicy(atr_multiplier=1.5),
+        defer_execution=True,
+    )
+    initialize_trade_journal()
+    successor = NOW + timedelta(minutes=1)
+    bars = [_eth_bar(NOW), _eth_bar(successor)]
+
+    first = runner.process_candles(
+        symbol="ETHUSDT",
+        candles=bars[:1],
+        strategy=LongThenFlat(),
+        timestamp=NOW,
+    )
+    result = runner.process_candles(
+        symbol="ETHUSDT",
+        candles=bars,
+        strategy=LongThenFlat(),
+        timestamp=successor,
+    )
+
+    assert first.action == "PERSISTED_INTENT"
+    assert result.action == "INTENT_FAILED"
+
+    failed = load_pending_intents(status="FAILED")
+    assert len(failed) == 1
+    assert "holdings mismatch" in failed[0].reason
+    assert load_pending_intents(status="EXECUTING") == []
+
+    # The mismatched close never reached the broker; the SHORT record
+    # and the (disagreeing) broker holding are both preserved.
+    assert load_broker_orders() == orders_before
+    assert engine.position_manager.get_position("ETHUSDT") is not None
+    assert engine.broker.positions["ETHUSDT"] == -40.0

@@ -28,15 +28,16 @@ def create_paper_trading_engine(
 
     Restored-holdings semantics: persisted PositionManager positions are
     restored as-is even when no persisted broker state exists (the
-    broker then starts flat). Such restored positions remain closable
-    through the normal close path, which never cross-checks holdings,
-    but NEW ENTRIES are rejected by ExecutionEngine's pre-entry
-    holdings-consistency check until broker and PositionManager
-    holdings agree again. Bootstrap never reconstructs broker holdings
-    or invents cash/account state to force agreement. Bootstrap itself
-    performs no holdings-consistency check: startup crash-state
-    reconciliation belongs to reconcile_trading_state(), and pre-entry
-    consistency is enforced in ExecutionEngine.open_position().
+    broker then starts flat). A close is refused while the broker
+    holding for that symbol disagrees with its PositionManager record
+    (ExecutionEngine's same-symbol exit check), and NEW ENTRIES are
+    rejected by ExecutionEngine's pre-entry holdings-consistency check
+    until broker and PositionManager holdings agree again. Bootstrap
+    never reconstructs broker holdings or invents cash/account state
+    to force agreement. Bootstrap itself performs no
+    holdings-consistency check: startup crash-state reconciliation
+    belongs to reconcile_trading_state(), and pre-entry consistency is
+    enforced in ExecutionEngine.open_position().
 
     The default ``max_mark_age`` is exactly one configured candle
     timeframe (the effective provider's timeframe, ``"1m"`` by default):

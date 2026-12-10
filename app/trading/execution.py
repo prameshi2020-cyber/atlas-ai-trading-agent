@@ -61,6 +61,14 @@ def verify_holdings_consistency(
     held: dict[str, float] = {}
 
     for symbol, quantity in broker.positions.items():
+        if isinstance(quantity, bool) or not isinstance(
+            quantity, (int, float)
+        ):
+            raise PortfolioEquityError(
+                f"broker position quantity must be numeric: "
+                f"{symbol}: {quantity!r}"
+            )
+
         if not math.isfinite(quantity):
             raise PortfolioEquityError(
                 f"broker position quantity must be finite: {symbol}"
@@ -341,6 +349,54 @@ class ExecutionEngine:
             )
             return TradeExecution(result=result)
 
+        # Replay pre-check (mirrors open_position): an already-applied
+        # close order must surface as a replay failure for startup
+        # reconciliation, not as a holdings mismatch caused by the
+        # post-commit broker state.
+        if order_id is not None:
+            replayed = self.broker.lookup_order(order_id)
+            if replayed is not None:
+                return TradeExecution(result=_replay_failure(replayed))
+
+        # Same-symbol exit consistency: never execute a close when the
+        # broker holding disagrees with the PositionManager record for
+        # the symbol being closed (executing would create/flip a broker
+        # position or leave a residual holding with no record). Other
+        # symbols' holdings and mark prices are irrelevant to an exit
+        # and are not consulted.
+        broker_quantity = self.broker.positions.get(symbol, 0.0)
+        expected_quantity = (
+            position.quantity
+            if position.side == "LONG"
+            else -position.quantity
+        )
+        if (
+            isinstance(broker_quantity, bool)
+            or not isinstance(broker_quantity, (int, float))
+            or not math.isfinite(broker_quantity)
+            or not math.isclose(
+                float(broker_quantity),
+                expected_quantity,
+                rel_tol=1e-9,
+                abs_tol=1e-9,
+            )
+        ):
+            result = ExecutionResult(
+                success=False,
+                symbol=symbol,
+                side="SELL" if position.side == "LONG" else "BUY",
+                quantity=0.0,
+                execution_price=exit_price,
+                fee=0.0,
+                timestamp=timestamp,
+                reason=(
+                    f"holdings mismatch for {symbol}: "
+                    f"broker={broker_quantity!r}, "
+                    f"position={expected_quantity!r}"
+                ),
+            )
+            return TradeExecution(result=result)
+
         original_position = deepcopy(position)
         original_risk_state = deepcopy(
             self.risk_manager.state
@@ -457,6 +513,19 @@ class ExecutionEngine:
         ):
             raise PortfolioEquityError("entry_price must be greater than zero")
 
+        # Timezone validation is unconditional: max_mark_age=None disables
+        # only the staleness limit, never timezone or future-time checks.
+        if (
+            not isinstance(timestamp, datetime)
+            or timestamp.tzinfo is None
+            or timestamp.utcoffset() is None
+        ):
+            raise PortfolioEquityError(
+                "portfolio equity requires a timezone-aware timestamp"
+            )
+
+        evaluation_time = timestamp.astimezone(timezone.utc)
+
         held = self._verify_holdings_consistency()
 
         mark_prices: dict[str, float] = {symbol: float(entry_price)}
@@ -467,14 +536,6 @@ class ExecutionEngine:
                 raise PortfolioEquityError(
                     "mark_price_provider is required to value open positions: "
                     + ", ".join(other_open_symbols)
-                )
-
-            if self.max_mark_age is not None and (
-                timestamp.tzinfo is None or timestamp.utcoffset() is None
-            ):
-                raise PortfolioEquityError(
-                    "portfolio equity freshness check requires a "
-                    "timezone-aware timestamp"
                 )
 
             for open_symbol in other_open_symbols:
@@ -497,44 +558,25 @@ class ExecutionEngine:
                         f"{quote.price!r}"
                     )
 
-                if not isinstance(quote.timestamp, datetime):
+                if not isinstance(quote.timestamp, datetime) or (
+                    quote.timestamp.tzinfo is None
+                    or quote.timestamp.utcoffset() is None
+                ):
                     raise PortfolioEquityError(
-                        f"invalid mark quote timestamp for {open_symbol}"
+                        f"mark quote timestamp for {open_symbol} must be "
+                        f"timezone-aware"
                     )
 
-                if (
-                    self.max_mark_age is None
-                    and timestamp.tzinfo is not None
-                    and timestamp.utcoffset() is not None
-                    and quote.timestamp.tzinfo is not None
-                    and quote.timestamp.utcoffset() is not None
-                    and quote.timestamp.astimezone(timezone.utc)
-                    > timestamp.astimezone(timezone.utc)
-                ):
+                quote_time = quote.timestamp.astimezone(timezone.utc)
+
+                if quote_time > evaluation_time:
                     raise PortfolioEquityError(
                         f"mark quote timestamp for {open_symbol} is in "
                         f"the future"
                     )
 
                 if self.max_mark_age is not None:
-                    if (
-                        quote.timestamp.tzinfo is None
-                        or quote.timestamp.utcoffset() is None
-                    ):
-                        raise PortfolioEquityError(
-                            f"mark quote timestamp for {open_symbol} must be "
-                            f"timezone-aware"
-                        )
-
-                    age = timestamp.astimezone(
-                        timezone.utc
-                    ) - quote.timestamp.astimezone(timezone.utc)
-
-                    if age < timedelta(0):
-                        raise PortfolioEquityError(
-                            f"mark quote timestamp for {open_symbol} is in "
-                            f"the future"
-                        )
+                    age = evaluation_time - quote_time
 
                     if age > self.max_mark_age:
                         raise PortfolioEquityError(

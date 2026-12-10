@@ -39,10 +39,14 @@ _TIMEFRAME_PATTERN = re.compile(r"^(\d+)([smhd])$")
 
 def timeframe_delta(timeframe: str) -> timedelta:
     """Parse a compact timeframe such as ``1m``, ``5m`` or ``1h``."""
+    if not isinstance(timeframe, str):
+        raise ValueError(f"unsupported timeframe: {timeframe!r}")
     match = _TIMEFRAME_PATTERN.match(timeframe)
     if match is None:
         raise ValueError(f"unsupported timeframe: {timeframe!r}")
     amount = int(match.group(1))
+    if amount <= 0:
+        raise ValueError(f"unsupported timeframe: {timeframe!r}")
     unit = match.group(2)
     if unit == "s":
         return timedelta(seconds=amount)
@@ -132,14 +136,21 @@ class DatabaseMarkPriceProvider:
 
         connection = None
 
+        best: MarkQuote | None = None
+        best_open_time: datetime | None = None
+        best_id: int | None = None
+
         try:
             connection = get_connection()
             # No ORDER BY / LIMIT: timestamp is unconstrained TEXT, so
             # SQL string ordering is not chronological under mixed
             # representations and a LIMIT could drop the newest eligible
             # candle. All rows for the symbol/timeframe are selected by
-            # parsed aware-UTC time in Python below.
-            rows = connection.execute(
+            # parsed aware-UTC time in Python below. Rows are streamed
+            # (not fetchall()) so peak memory stays constant in the
+            # size of the candle history; selection semantics are
+            # unchanged.
+            cursor = connection.execute(
                 """
                 SELECT id, close, timestamp
                 FROM market_candles
@@ -147,36 +158,32 @@ class DatabaseMarkPriceProvider:
                   AND timeframe = ?
                 """,
                 (symbol, self.timeframe),
-            ).fetchall()
+            )
+
+            for row in cursor:
+                open_time = _parse_stored_timestamp(row["timestamp"])
+                if open_time is None or open_time > cutoff_open:
+                    continue
+                try:
+                    price = float(row["close"])
+                except (TypeError, ValueError):
+                    continue
+                row_id = row["id"]
+                if (
+                    best_open_time is None
+                    or open_time > best_open_time
+                    or (open_time == best_open_time and row_id > best_id)
+                ):
+                    best_open_time = open_time
+                    best_id = row_id
+                    best = MarkQuote(
+                        price=price,
+                        timestamp=open_time + self._delta,
+                    )
         except sqlite3.OperationalError:
             return None
         finally:
             if connection is not None:
                 connection.close()
-
-        best: MarkQuote | None = None
-        best_open_time: datetime | None = None
-        best_id: int | None = None
-
-        for row in rows:
-            open_time = _parse_stored_timestamp(row["timestamp"])
-            if open_time is None or open_time > cutoff_open:
-                continue
-            try:
-                price = float(row["close"])
-            except (TypeError, ValueError):
-                continue
-            row_id = row["id"]
-            if (
-                best_open_time is None
-                or open_time > best_open_time
-                or (open_time == best_open_time and row_id > best_id)
-            ):
-                best_open_time = open_time
-                best_id = row_id
-                best = MarkQuote(
-                    price=price,
-                    timestamp=open_time + self._delta,
-                )
 
         return best

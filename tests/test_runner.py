@@ -231,7 +231,7 @@ def test_runner_persists_closed_trade():
 def test_long_stop_closes_existing_position_on_candle_trigger():
     runner = make_runner()
 
-    timestamp = datetime(2026, 1, 1, 12, 0, 0)
+    timestamp = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
 
     opened = runner.open(
         symbol="BTCUSDT",
@@ -278,7 +278,7 @@ def test_long_stop_closes_existing_position_on_candle_trigger():
 def test_short_stop_closes_existing_position_on_candle_trigger():
     runner = make_runner()
 
-    timestamp = datetime(2026, 1, 1, 12, 0, 0)
+    timestamp = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
 
     opened = runner.open(
         symbol="BTCUSDT",
@@ -324,7 +324,7 @@ def test_short_stop_closes_existing_position_on_candle_trigger():
 def test_stop_does_not_close_position_when_candle_does_not_trigger():
     runner = make_runner()
 
-    timestamp = datetime(2026, 1, 1, 12, 0, 0)
+    timestamp = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
 
     opened = runner.open(
         symbol="BTCUSDT",
@@ -369,7 +369,7 @@ def test_stop_does_not_close_position_when_candle_does_not_trigger():
 def test_stop_loss_closes_position_at_stop_price_and_persists_reason():
     runner = make_runner()
 
-    timestamp = datetime(2026, 1, 1, 12, 0, 0)
+    timestamp = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
 
     opened = runner.open(
         symbol="BTCUSDT",
@@ -449,7 +449,7 @@ def test_stop_loss_closes_position_at_stop_price_and_persists_reason():
 def test_long_stop_gap_uses_candle_open_price():
     runner = make_runner()
 
-    timestamp = datetime(2026, 1, 1, 12, 0, 0)
+    timestamp = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
 
     opened = runner.open(
         symbol="BTCUSDT",
@@ -504,7 +504,7 @@ def test_long_stop_gap_uses_candle_open_price():
 def test_short_stop_gap_uses_candle_open_price():
     runner = make_runner()
 
-    timestamp = datetime(2026, 1, 1, 12, 0, 0)
+    timestamp = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
 
     opened = runner.open(
         symbol="BTCUSDT",

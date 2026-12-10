@@ -332,18 +332,33 @@ class PaperBroker:
         *,
         mark_prices: Mapping[str, float],
     ) -> float:
+        if isinstance(self.cash, bool) or not isinstance(
+            self.cash, (int, float)
+        ):
+            raise PortfolioEquityError(
+                f"broker cash must be numeric: {self.cash!r}"
+            )
+
         if not math.isfinite(self.cash):
             raise PortfolioEquityError("broker cash must be finite")
 
-        total_equity = self.cash
+        total_equity = float(self.cash)
 
         for symbol, quantity in self.positions.items():
+            if isinstance(quantity, bool) or not isinstance(
+                quantity, (int, float)
+            ):
+                raise PortfolioEquityError(
+                    f"broker position quantity must be numeric: "
+                    f"{symbol}: {quantity!r}"
+                )
+
             if not math.isfinite(quantity):
                 raise PortfolioEquityError(
                     f"broker position quantity must be finite: {symbol}"
                 )
 
-            if math.isclose(quantity, 0.0, abs_tol=1e-12):
+            if math.isclose(float(quantity), 0.0, abs_tol=1e-12):
                 continue
 
             if symbol not in mark_prices:
@@ -363,7 +378,7 @@ class PaperBroker:
                     f"invalid mark price for {symbol}: {price!r}"
                 )
 
-            position_value = quantity * float(price)
+            position_value = float(quantity) * float(price)
 
             if not math.isfinite(position_value):
                 raise PortfolioEquityError(
