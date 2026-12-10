@@ -149,6 +149,24 @@ class PaperBroker:
         fee = notional * self.fee_pct / 100
         total_cost = notional + fee
 
+        # Execution overflow: fail closed BEFORE mutating cash, positions
+        # or the broker ledger.
+        if not (
+            math.isfinite(notional)
+            and math.isfinite(fee)
+            and math.isfinite(total_cost)
+        ):
+            return ExecutionResult(
+                success=False,
+                symbol=order.symbol,
+                side=order.side,
+                quantity=order.quantity,
+                execution_price=order.price,
+                fee=0.0,
+                timestamp=order.timestamp,
+                reason="order value must be finite",
+            )
+
         if order.side == "BUY":
 
             if total_cost > self.cash:
@@ -170,6 +188,20 @@ class PaperBroker:
             )
 
         else:
+
+            new_cash = self.cash + (notional - fee)
+
+            if not math.isfinite(new_cash):
+                return ExecutionResult(
+                    success=False,
+                    symbol=order.symbol,
+                    side=order.side,
+                    quantity=order.quantity,
+                    execution_price=order.price,
+                    fee=0.0,
+                    timestamp=order.timestamp,
+                    reason="order value must be finite",
+                )
 
             self.cash += notional - fee
 
@@ -423,12 +455,23 @@ class PaperBroker:
 
         cash, positions = state
 
-        if not math.isfinite(cash) or cash <= 0:
-            raise ValueError(
-                "persisted broker cash must be greater than zero"
-            )
+        if isinstance(cash, bool) or not isinstance(cash, (int, float)):
+            raise ValueError("persisted broker cash must be numeric")
+
+        if not math.isfinite(cash):
+            raise ValueError("persisted broker cash must be finite")
+
+        if cash < 0:
+            raise ValueError("persisted broker cash cannot be negative")
 
         for symbol, quantity in positions.items():
+            if isinstance(quantity, bool) or not isinstance(
+                quantity, (int, float)
+            ):
+                raise ValueError(
+                    f"persisted broker quantity must be numeric: {symbol}"
+                )
+
             if not math.isfinite(quantity):
                 raise ValueError(
                     f"persisted broker quantity must be finite: {symbol}"
@@ -457,10 +500,14 @@ class PaperBroker:
         same transaction, so "ledger row FILLED" keeps meaning "the broker
         applied this order and it was not rolled back".
         """
-        if not math.isfinite(cash) or cash <= 0:
-            raise ValueError(
-                "restored broker cash must be greater than zero"
-            )
+        if isinstance(cash, bool) or not isinstance(cash, (int, float)):
+            raise ValueError("restored broker cash must be numeric")
+
+        if not math.isfinite(cash):
+            raise ValueError("restored broker cash must be finite")
+
+        if cash < 0:
+            raise ValueError("restored broker cash cannot be negative")
 
         # Normalise the snapshot: after a full close the in-memory broker
         # keeps a flat 0.0 entry for that symbol, so a snapshot taken later
@@ -471,6 +518,13 @@ class PaperBroker:
         normalized: dict[str, float] = {}
 
         for symbol, quantity in positions.items():
+            if isinstance(quantity, bool) or not isinstance(
+                quantity, (int, float)
+            ):
+                raise ValueError(
+                    f"restored broker quantity must be numeric: {symbol}"
+                )
+
             if not math.isfinite(quantity):
                 raise ValueError(
                     f"restored broker quantity must be finite: {symbol}"

@@ -277,8 +277,10 @@ def test_restore_state_still_rejects_non_finite_quantities_without_changing_stat
     assert b.positions == {"BTCUSDT": 2.0}
 
 
-@pytest.mark.parametrize("bad", [0.0, -1.0, float("nan"), float("inf")])
+@pytest.mark.parametrize("bad", [-1.0, float("nan"), float("inf"), float("-inf")])
 def test_restore_state_still_rejects_invalid_cash(bad):
+    # Zero cash is legitimate since Phase 3 P3 (full cash deployment):
+    # only negative and non-finite cash is rejected.
     b = broker()
 
     with pytest.raises(ValueError, match="cash"):
