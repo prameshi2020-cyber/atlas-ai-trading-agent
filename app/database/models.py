@@ -799,13 +799,30 @@ def load_risk_state() -> dict | None:
         if row is None:
             return None
 
+        raw_halted = row["halted"]
+
+        if not (
+            isinstance(raw_halted, bool)
+            or (isinstance(raw_halted, int) and raw_halted in (0, 1))
+        ):
+            raise ValueError(
+                f"persisted risk halted flag must be 0 or 1, got {raw_halted!r}"
+            )
+
+        if row["halt_reason"] is not None and not isinstance(
+            row["halt_reason"], str
+        ):
+            raise ValueError(
+                "persisted risk halt_reason must be a string or None"
+            )
+
         return {
             "equity_peak": row["equity_peak"],
             "day_start_equity": row["day_start_equity"],
             "realized_daily_pnl": row["realized_daily_pnl"],
             "concurrent_positions": row["concurrent_positions"],
             "current_day": row["current_day"],
-            "halted": bool(row["halted"]),
+            "halted": bool(raw_halted),
             "halt_reason": row["halt_reason"],
             "last_known_equity": row["last_known_equity"],
         }

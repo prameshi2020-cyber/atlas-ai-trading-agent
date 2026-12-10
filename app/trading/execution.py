@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import threading
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -137,9 +138,36 @@ class ExecutionEngine:
         self.mark_price_provider = mark_price_provider
         self.max_mark_age = max_mark_age
 
+        # Serializes open/close so the multi-step broker -> position ->
+        # risk state -> journal sequences cannot interleave even if a
+        # future caller goes multi-threaded.
+        self._lock = threading.RLock()
+
         initialize_trade_journal()
 
     def open_position(
+        self,
+        *,
+        symbol: str,
+        side: str,
+        entry_price: float,
+        stop_price: float,
+        timestamp: datetime,
+        order_id: str | None = None,
+        trade_id: str | None = None,
+    ) -> TradeExecution:
+        with self._lock:
+            return self._open_position_locked(
+                symbol=symbol,
+                side=side,
+                entry_price=entry_price,
+                stop_price=stop_price,
+                timestamp=timestamp,
+                order_id=order_id,
+                trade_id=trade_id,
+            )
+
+    def _open_position_locked(
         self,
         *,
         symbol: str,
@@ -309,6 +337,26 @@ class ExecutionEngine:
         exit_reason: str | None = None,
         order_id: str | None = None,
     ) -> TradeExecution:
+        with self._lock:
+            return self._close_position_locked(
+                symbol=symbol,
+                exit_price=exit_price,
+                timestamp=timestamp,
+                quantity=quantity,
+                exit_reason=exit_reason,
+                order_id=order_id,
+            )
+
+    def _close_position_locked(
+        self,
+        *,
+        symbol: str,
+        exit_price: float,
+        timestamp: datetime,
+        quantity: float | None = None,
+        exit_reason: str | None = None,
+        order_id: str | None = None,
+    ) -> TradeExecution:
         position = self.position_manager.get_position(symbol)
 
         if position is None:
@@ -447,6 +495,37 @@ class ExecutionEngine:
                 pnl=pnl,
                 timestamp=timestamp,
             )
+
+            # Post-close flat-book drawdown enforcement: once the LAST
+            # position is closed, the portfolio is pure cash, so the
+            # realized PnL that just landed is the full equity picture.
+            # Enforce (and persist) the drawdown halt immediately instead
+            # of waiting for a future entry signal to observe it.
+            if (
+                self.position_manager.position_count() == 0
+                and all(
+                    math.isclose(q, 0.0, abs_tol=1e-12)
+                    for q in self.broker.positions.values()
+                )
+            ):
+                if (
+                    math.isfinite(self.broker.cash)
+                    and self.broker.cash > 0
+                ):
+                    self.risk_manager.update_equity(
+                        equity=self.broker.cash,
+                        timestamp=timestamp,
+                    )
+                else:
+                    # Insolvent flat book (e.g. an underwater short was
+                    # covered for more than the account held): halt the
+                    # account for human review; P3 keeps negative cash
+                    # rejected on restart.
+                    self.risk_manager.state.halted = True
+                    self.risk_manager.state.halt_reason = (
+                        "account equity depleted"
+                    )
+                    self.risk_manager.save_state()
 
             save_trade(
                 trade_id=original_position.trade_id,

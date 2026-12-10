@@ -83,6 +83,25 @@ class TradingOrchestrator:
                     )
                 )
 
+                result = results[symbol]
+
+                rejected = (
+                    result.action
+                    in {"REJECT", "INTENT_FAILED", "RECONCILE_REQUIRED"}
+                    or (
+                        result.execution is not None
+                        and not result.execution.result.success
+                    )
+                )
+
+                if rejected:
+                    logger.warning(
+                        "Trading rejected/halted for %s: action=%s reason=%s",
+                        symbol,
+                        result.action,
+                        result.reason,
+                    )
+
             except asyncio.CancelledError:
                 raise
 

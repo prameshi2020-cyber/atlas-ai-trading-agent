@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import logging
 import math
 from datetime import datetime, timezone
 
 from app.risk.models import RiskConfig, RiskDecision, RiskState
 from app.risk.sizing import calculate_position_size
+
+logger = logging.getLogger(__name__)
+
 from app.database.models import (
     initialize_risk_state_database,
     load_risk_state,
@@ -22,6 +26,7 @@ class RiskManager:
             raise ValueError("initial_equity must be greater than zero")
 
         self.config = config or RiskConfig()
+        self._validate_config()
 
         self.state = RiskState(
             equity_peak=initial_equity,
@@ -51,9 +56,20 @@ class RiskManager:
                 "max_concurrent_positions must be at least 1"
             )
 
-        if self.config.maximum_position_pct <= 0:
+        if (
+            not math.isfinite(self.config.maximum_position_pct)
+            or self.config.maximum_position_pct <= 0
+        ):
             raise ValueError(
                 "maximum_position_pct must be greater than zero"
+            )
+
+        if (
+            not math.isfinite(self.config.minimum_position_size)
+            or self.config.minimum_position_size < 0
+        ):
+            raise ValueError(
+                "minimum_position_size cannot be negative"
             )
         
     def _update_day(self, timestamp: datetime, equity: float | None = None) -> None:
@@ -258,13 +274,156 @@ class RiskManager:
             reason="approved",
         )
 
-    def reset_halt(self) -> None:
+    def reset_halt(
+        self,
+        *,
+        current_equity: float | None = None,
+        reason: str | None = None,
+    ) -> None:
+        """
+        Explicit operator reset of a risk halt. Not called automatically
+        anywhere in the application: halts require human authorization.
+
+        When ``current_equity`` (or, failing that, the last known equity)
+        is available, the bookkeeping is re-baselined onto it so the halt
+        does not immediately re-trigger from stale pre-halt figures: the
+        drawdown peak restarts at the baseline and a violating negative
+        daily PnL is zeroed with a fresh day baseline. New losses from
+        the baseline still halt normally.
+        """
+        if current_equity is not None:
+            if (
+                isinstance(current_equity, bool)
+                or not isinstance(current_equity, (int, float))
+                or not math.isfinite(current_equity)
+                or current_equity <= 0
+            ):
+                raise ValueError(
+                    "current_equity must be greater than zero"
+                )
+
+        was_halted = self.state.halted
+        prior_reason = self.state.halt_reason
+        prior_peak = self.state.equity_peak
+        prior_daily_pnl = self.state.realized_daily_pnl
+
+        baseline: float | None = None
+
+        if current_equity is not None:
+            baseline = float(current_equity)
+        elif self.state.last_known_equity > 0:
+            baseline = float(self.state.last_known_equity)
+
+        if baseline is not None:
+            self.state.last_known_equity = baseline
+            self.state.equity_peak = baseline
+
+            if (
+                self.state.realized_daily_pnl < 0
+                and self.state.day_start_equity > 0
+                and -self.state.realized_daily_pnl
+                / self.state.day_start_equity
+                >= self.config.daily_loss_limit_pct
+            ):
+                self.state.realized_daily_pnl = 0.0
+                self.state.day_start_equity = baseline
+
         self.state.halted = False
         self.state.halt_reason = None
+
+        logger.warning(
+            "Risk halt reset: was_halted=%s prior_reason=%r "
+            "operator_reason=%r baseline_equity=%s prior_peak=%s "
+            "prior_daily_pnl=%s",
+            was_halted,
+            prior_reason,
+            reason,
+            baseline,
+            prior_peak,
+            prior_daily_pnl,
+        )
+
         self.save_state()
 
+    def _validate_state_invariants(self, state: RiskState) -> None:
+        """
+        Fail closed on any internally inconsistent RiskState (corrupt
+        persistence, bad rollback snapshot). Numeric fields must be real
+        finite numbers (never bool); booleans/counters must have exact
+        types; the halted/halt_reason pair must be self-consistent.
+        """
+        numeric_fields = (
+            "equity_peak",
+            "day_start_equity",
+            "realized_daily_pnl",
+            "last_known_equity",
+        )
+
+        values = {
+            "equity_peak": state.equity_peak,
+            "day_start_equity": state.day_start_equity,
+            "realized_daily_pnl": state.realized_daily_pnl,
+            "last_known_equity": state.last_known_equity,
+        }
+
+        for field_name, value in values.items():
+            if isinstance(value, bool) or not isinstance(
+                value, (int, float)
+            ):
+                raise ValueError(
+                    f"risk state {field_name} must be numeric"
+                )
+
+            if not math.isfinite(value):
+                raise ValueError(
+                    f"risk state {field_name} must be finite"
+                )
+
+        if state.equity_peak <= 0:
+            raise ValueError("risk state equity_peak must be greater than zero")
+
+        if state.day_start_equity <= 0:
+            raise ValueError(
+                "risk state day_start_equity must be greater than zero"
+            )
+
+        if state.last_known_equity < 0:
+            raise ValueError(
+                "risk state last_known_equity cannot be negative"
+            )
+
+        if isinstance(state.concurrent_positions, bool) or not isinstance(
+            state.concurrent_positions, int
+        ):
+            raise ValueError(
+                "risk state concurrent_positions must be an integer"
+            )
+
+        if not (
+            0
+            <= state.concurrent_positions
+            <= self.config.max_concurrent_positions
+        ):
+            raise ValueError(
+                "risk state concurrent_positions out of bounds"
+            )
+
+        if not isinstance(state.halted, bool):
+            raise ValueError("risk state halted must be a boolean")
+
+        if state.halted:
+            if not isinstance(state.halt_reason, str) or not state.halt_reason.strip():
+                raise ValueError(
+                    "halted risk state requires a non-empty halt_reason"
+                )
+        else:
+            if state.halt_reason is not None:
+                raise ValueError(
+                    "non-halted risk state must have no halt_reason"
+                )
+
     def restore_state(self, state: RiskState) -> None:
-        self.state = RiskState(
+        candidate = RiskState(
             equity_peak=state.equity_peak,
             day_start_equity=state.day_start_equity,
             realized_daily_pnl=state.realized_daily_pnl,
@@ -274,6 +433,10 @@ class RiskManager:
             halt_reason=state.halt_reason,
             last_known_equity=state.last_known_equity,
         )
+
+        self._validate_state_invariants(candidate)
+
+        self.state = candidate
 
         self.save_state()
 
@@ -295,32 +458,49 @@ class RiskManager:
         if state is None:
             return False
 
-        if state["equity_peak"] <= 0:
+        numeric_fields = (
+            "equity_peak",
+            "day_start_equity",
+            "realized_daily_pnl",
+            "last_known_equity",
+        )
+
+        for field_name in numeric_fields:
+            value = state[field_name]
+
+            if value is None:
+                continue
+
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError(
+                    f"persisted risk {field_name} must be numeric"
+                )
+
+            if not math.isfinite(value):
+                raise ValueError(
+                    f"persisted risk {field_name} must be finite"
+                )
+
+        if not isinstance(state["halted"], bool):
             raise ValueError(
-                "persisted risk equity_peak must be greater than zero"
+                "persisted risk halted flag must be 0 or 1"
             )
 
-        if state["day_start_equity"] <= 0:
+        halt_reason = state["halt_reason"]
+
+        if halt_reason is not None and not isinstance(halt_reason, str):
             raise ValueError(
-                "persisted risk day_start_equity must be greater than zero"
+                "persisted risk halt_reason must be a string or None"
             )
 
-        if state["concurrent_positions"] < 0:
-            raise ValueError(
-                "persisted risk concurrent_positions must be "
-                "greater than or equal to zero"
-            )
-
-        if (
-            state["concurrent_positions"]
-            > self.config.max_concurrent_positions
+        if isinstance(state["concurrent_positions"], bool) or not isinstance(
+            state["concurrent_positions"], int
         ):
             raise ValueError(
-                "persisted risk concurrent_positions exceed "
-                "max_concurrent_positions"
+                "persisted risk concurrent_positions must be an integer"
             )
 
-        self.state = RiskState(
+        candidate = RiskState(
             equity_peak=state["equity_peak"],
             day_start_equity=state["day_start_equity"],
             realized_daily_pnl=state["realized_daily_pnl"],
@@ -334,5 +514,9 @@ class RiskManager:
                 else state["day_start_equity"]
             ),
         )
+
+        self._validate_state_invariants(candidate)
+
+        self.state = candidate
 
         return True

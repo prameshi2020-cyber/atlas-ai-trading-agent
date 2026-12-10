@@ -247,22 +247,16 @@ def test_new_day_resets_day_start_equity():
 
 
 def test_invalid_maximum_position_pct_is_rejected():
-    manager = RiskManager(
-        initial_equity=10_000.0,
-        config=RiskConfig(
-            maximum_position_pct=0.0,
-        ),
-    )
-
+    # P5: invalid configs fail fast at construction time.
     with pytest.raises(
         ValueError,
         match="maximum_position_pct",
     ):
-        manager.evaluate_trade(
-            equity=10_000.0,
-            entry_price=100.0,
-            stop_price=99.0,
-            timestamp=datetime.now(timezone.utc),
+        RiskManager(
+            initial_equity=10_000.0,
+            config=RiskConfig(
+                maximum_position_pct=0.0,
+            ),
         )
 
 def test_restore_open_positions_updates_concurrent_position_count():
