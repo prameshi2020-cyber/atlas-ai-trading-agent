@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-import math
+from collections.abc import Mapping
 from datetime import datetime
+import math
 
 from app.database.models import (
     initialize_paper_broker_database,
@@ -13,6 +14,7 @@ from app.trading.models import (
     ExecutionResult,
     OrderRequest,
 )
+from app.trading.price_provider import PortfolioEquityError
 
 
 class PaperBroker:
@@ -65,7 +67,14 @@ class PaperBroker:
         if order.order_id is None:
             return None
 
-        recorded = load_broker_order(order.order_id)
+        return self.lookup_order(order.order_id)
+
+    def lookup_order(self, order_id: str) -> ExecutionResult | None:
+        """
+        Read-only replay probe: return the recorded outcome for `order_id`
+        if it exists in the broker ledger, else None. Applies nothing.
+        """
+        recorded = load_broker_order(order_id)
 
         if recorded is None:
             return None
@@ -85,7 +94,7 @@ class PaperBroker:
                 if filled
                 else "order was previously reversed"
             ),
-            order_id=order.order_id,
+            order_id=order_id,
             replayed=True,
         )
 
@@ -317,6 +326,56 @@ class PaperBroker:
         position_value = position_quantity * market_price
 
         return self.cash + position_value
+
+    def portfolio_equity(
+        self,
+        *,
+        mark_prices: Mapping[str, float],
+    ) -> float:
+        if not math.isfinite(self.cash):
+            raise PortfolioEquityError("broker cash must be finite")
+
+        total_equity = self.cash
+
+        for symbol, quantity in self.positions.items():
+            if not math.isfinite(quantity):
+                raise PortfolioEquityError(
+                    f"broker position quantity must be finite: {symbol}"
+                )
+
+            if math.isclose(quantity, 0.0, abs_tol=1e-12):
+                continue
+
+            if symbol not in mark_prices:
+                raise PortfolioEquityError(
+                    f"missing mark price for open position: {symbol}"
+                )
+
+            price = mark_prices[symbol]
+
+            if (
+                isinstance(price, bool)
+                or not isinstance(price, (int, float))
+                or not math.isfinite(price)
+                or price <= 0
+            ):
+                raise PortfolioEquityError(
+                    f"invalid mark price for {symbol}: {price!r}"
+                )
+
+            position_value = quantity * float(price)
+
+            if not math.isfinite(position_value):
+                raise PortfolioEquityError(
+                    f"non-finite position value for {symbol}"
+                )
+
+            total_equity += position_value
+
+            if not math.isfinite(total_equity):
+                raise PortfolioEquityError("non-finite portfolio equity")
+
+        return total_equity
 
     def save_state(
         self,

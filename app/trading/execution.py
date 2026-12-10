@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import math
 from copy import deepcopy
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from app.risk.manager import RiskManager
 from app.trading.broker import PaperBroker
@@ -12,6 +13,7 @@ from app.trading.journal import (
     initialize_trade_journal,
     save_trade,
 )
+from app.trading.price_provider import MarkPriceProvider, PortfolioEquityError
 
 REPLAY_REASON = "order id already processed; reconciliation required"
 
@@ -38,17 +40,94 @@ class TradeExecution:
     trade_id: str | None = None
 
 
+def verify_holdings_consistency(
+    broker: PaperBroker,
+    position_manager: PositionManager,
+) -> dict[str, float]:
+    """
+    Read-only cross-check of broker holdings against PositionManager records.
+
+    Returns the non-zero broker holdings as ``{symbol: signed quantity}``.
+    Raises PortfolioEquityError on any mismatch: a non-finite broker
+    quantity, a broker holding without a matching record, a signed
+    quantity mismatch, or a record without a broker holding. Flat
+    in-memory entries (``abs_tol=1e-12``) are ignored; sign-aware
+    comparison uses ``rel_tol=1e-9, abs_tol=1e-9``.
+
+    This is a pure comparison: it mutates nothing and touches no
+    deferred-intent machinery, so it is safe at startup in both legacy
+    and deferred modes and before every entry.
+    """
+    held: dict[str, float] = {}
+
+    for symbol, quantity in broker.positions.items():
+        if not math.isfinite(quantity):
+            raise PortfolioEquityError(
+                f"broker position quantity must be finite: {symbol}"
+            )
+
+        if math.isclose(quantity, 0.0, abs_tol=1e-12):
+            continue
+
+        held[symbol] = quantity
+
+    records = {
+        position.symbol: position
+        for position in position_manager.all_positions()
+    }
+
+    for symbol, quantity in held.items():
+        record = records.get(symbol)
+        if record is None:
+            raise PortfolioEquityError(
+                f"holdings mismatch: broker holds {symbol} ({quantity}) "
+                f"without a position record"
+            )
+
+        expected = (
+            record.quantity if record.side == "LONG" else -record.quantity
+        )
+
+        if not math.isclose(quantity, expected, rel_tol=1e-9, abs_tol=1e-9):
+            raise PortfolioEquityError(
+                f"holdings mismatch for {symbol}: "
+                f"broker={quantity}, position={expected}"
+            )
+
+    for symbol in records:
+        if symbol not in held:
+            raise PortfolioEquityError(
+                f"holdings mismatch: position record exists for {symbol} "
+                f"without a broker holding"
+            )
+
+    return held
+
+
 class ExecutionEngine:
+    """
+    Serialized by design: callers (runner/orchestrator) invoke open/close
+    one at a time on a single thread. No locking is provided; do not call
+    one engine instance concurrently from multiple threads.
+    """
+
     def __init__(
         self,
         *,
         broker: PaperBroker,
         risk_manager: RiskManager,
         position_manager: PositionManager,
+        mark_price_provider: MarkPriceProvider | None = None,
+        max_mark_age: timedelta | None = None,
     ) -> None:
+        if max_mark_age is not None and max_mark_age < timedelta(0):
+            raise ValueError("max_mark_age cannot be negative")
+
         self.broker = broker
         self.risk_manager = risk_manager
         self.position_manager = position_manager
+        self.mark_price_provider = mark_price_provider
+        self.max_mark_age = max_mark_age
 
         initialize_trade_journal()
 
@@ -78,10 +157,21 @@ class ExecutionEngine:
 
             return TradeExecution(result=result, trade_id=(original_position.trade_id if original_position is not None else None))
 
-        equity = self.broker.equity(
+        # A replayed order proves this exact order was already applied by
+        # the broker during a prior (crashed) execution attempt. Fail
+        # closed with RECONCILE_REQUIRED and leave the intent EXECUTING
+        # for startup reconciliation instead of misclassifying it as an
+        # equity failure.
+        if order_id is not None:
+            replayed = self.broker.lookup_order(order_id)
+            if replayed is not None:
+                return TradeExecution(result=_replay_failure(replayed))
+
+        equity = self._calculate_portfolio_equity(
             symbol=symbol,
-            market_price=entry_price,
-       )
+            entry_price=entry_price,
+            timestamp=timestamp,
+        )
 
         if side == "LONG":
             decision = self.risk_manager.evaluate_trade(
@@ -346,3 +436,119 @@ class ExecutionEngine:
             pnl=pnl,
             trade_id=original_position.trade_id,
         )
+
+    def _verify_holdings_consistency(self) -> dict[str, float]:
+        return verify_holdings_consistency(
+            self.broker, self.position_manager
+        )
+
+    def _calculate_portfolio_equity(
+        self,
+        *,
+        symbol: str,
+        entry_price: float,
+        timestamp: datetime,
+    ) -> float:
+        if (
+            isinstance(entry_price, bool)
+            or not isinstance(entry_price, (int, float))
+            or not math.isfinite(entry_price)
+            or entry_price <= 0
+        ):
+            raise PortfolioEquityError("entry_price must be greater than zero")
+
+        held = self._verify_holdings_consistency()
+
+        mark_prices: dict[str, float] = {symbol: float(entry_price)}
+        other_open_symbols = sorted(s for s in held if s != symbol)
+
+        if other_open_symbols:
+            if self.mark_price_provider is None:
+                raise PortfolioEquityError(
+                    "mark_price_provider is required to value open positions: "
+                    + ", ".join(other_open_symbols)
+                )
+
+            if self.max_mark_age is not None and (
+                timestamp.tzinfo is None or timestamp.utcoffset() is None
+            ):
+                raise PortfolioEquityError(
+                    "portfolio equity freshness check requires a "
+                    "timezone-aware timestamp"
+                )
+
+            for open_symbol in other_open_symbols:
+                quote = self.mark_price_provider.get_mark_quote(
+                    open_symbol, evaluation_time=timestamp
+                )
+                if quote is None:
+                    raise PortfolioEquityError(
+                        f"missing mark quote for open position: {open_symbol}"
+                    )
+
+                if (
+                    isinstance(quote.price, bool)
+                    or not isinstance(quote.price, (int, float))
+                    or not math.isfinite(quote.price)
+                    or quote.price <= 0
+                ):
+                    raise PortfolioEquityError(
+                        f"invalid mark quote price for {open_symbol}: "
+                        f"{quote.price!r}"
+                    )
+
+                if not isinstance(quote.timestamp, datetime):
+                    raise PortfolioEquityError(
+                        f"invalid mark quote timestamp for {open_symbol}"
+                    )
+
+                if (
+                    self.max_mark_age is None
+                    and timestamp.tzinfo is not None
+                    and timestamp.utcoffset() is not None
+                    and quote.timestamp.tzinfo is not None
+                    and quote.timestamp.utcoffset() is not None
+                    and quote.timestamp.astimezone(timezone.utc)
+                    > timestamp.astimezone(timezone.utc)
+                ):
+                    raise PortfolioEquityError(
+                        f"mark quote timestamp for {open_symbol} is in "
+                        f"the future"
+                    )
+
+                if self.max_mark_age is not None:
+                    if (
+                        quote.timestamp.tzinfo is None
+                        or quote.timestamp.utcoffset() is None
+                    ):
+                        raise PortfolioEquityError(
+                            f"mark quote timestamp for {open_symbol} must be "
+                            f"timezone-aware"
+                        )
+
+                    age = timestamp.astimezone(
+                        timezone.utc
+                    ) - quote.timestamp.astimezone(timezone.utc)
+
+                    if age < timedelta(0):
+                        raise PortfolioEquityError(
+                            f"mark quote timestamp for {open_symbol} is in "
+                            f"the future"
+                        )
+
+                    if age > self.max_mark_age:
+                        raise PortfolioEquityError(
+                            f"stale mark quote for {open_symbol}: "
+                            f"age={age} exceeds max_mark_age={self.max_mark_age}"
+                        )
+
+                mark_prices[open_symbol] = float(quote.price)
+
+        equity = self.broker.portfolio_equity(mark_prices=mark_prices)
+
+        if not math.isfinite(equity) or equity <= 0.0:
+            raise PortfolioEquityError(
+                "portfolio equity must be greater than zero"
+            )
+
+        return equity
