@@ -169,7 +169,29 @@ class PaperBroker:
 
         if order.side == "BUY":
 
-            if total_cost > self.cash:
+            # Pure risk-reducing short cover: a BUY that reduces (fully or
+            # partially, but never flips) an existing SHORT position. Such
+            # a BUY is a REQUIRED risk reduction (stop-loss, reversal
+            # close, manual close) and must NEVER be trapped open by the
+            # cash check, otherwise the account stays exposed to an
+            # unlimited-loss SHORT it can no longer exit.
+            current_qty = self.positions.get(order.symbol, 0.0)
+
+            is_short_cover = (
+                current_qty < 0.0
+                and not math.isclose(current_qty, 0.0, abs_tol=1e-12)
+                and (
+                    order.quantity < -current_qty
+                    or math.isclose(
+                        order.quantity,
+                        -current_qty,
+                        rel_tol=1e-9,
+                        abs_tol=1e-12,
+                    )
+                )
+            )
+
+            if not is_short_cover and total_cost > self.cash:
                 return ExecutionResult(
                     success=False,
                     symbol=order.symbol,
@@ -181,11 +203,27 @@ class PaperBroker:
                     reason="insufficient paper cash",
                 )
 
-            self.cash -= total_cost
-            self.positions[order.symbol] = (
-                self.positions.get(order.symbol, 0.0)
-                + order.quantity
-            )
+            # Covering a SHORT can push cash negative when the gap-up loss
+            # exceeds the account balance; that negative cash is the exact
+            # true loss and is persisted as-is (fail closed on restart for
+            # human review). But an OVERFLOW past -inf/+inf bounds is a
+            # numerical failure and fails closed before any mutation.
+            new_cash = self.cash - total_cost
+
+            if not math.isfinite(new_cash):
+                return ExecutionResult(
+                    success=False,
+                    symbol=order.symbol,
+                    side=order.side,
+                    quantity=order.quantity,
+                    execution_price=order.price,
+                    fee=0.0,
+                    timestamp=order.timestamp,
+                    reason="order value must be finite",
+                )
+
+            self.cash = new_cash
+            self.positions[order.symbol] = current_qty + order.quantity
 
         else:
 
@@ -358,6 +396,81 @@ class PaperBroker:
         position_value = position_quantity * market_price
 
         return self.cash + position_value
+
+    def spendable_cash(
+        self,
+        *,
+        mark_prices: Mapping[str, float],
+    ) -> float:
+        """
+        Read-only cash available for NEW LONG risk.
+
+        Reserves the full cover cost (quantity at the current mark, plus
+        the closing fee) of every open SHORT, so a new LONG can never
+        spend cash the SHORT may need to be bought back. Returns
+        ``max(0.0, free_cash)``: with no open SHORTs this is exactly the
+        broker cash (P1/P2/P3 parity). Fail-closed: any non-finite cash,
+        non-finite quantity, or missing/invalid mark price for an open
+        SHORT raises PortfolioEquityError instead of silently reserving
+        less than the true cover cost.
+        """
+        if not math.isfinite(self.cash):
+            raise PortfolioEquityError("broker cash must be finite")
+
+        short_reserve = 0.0
+
+        for symbol, quantity in self.positions.items():
+            if not math.isfinite(quantity):
+                raise PortfolioEquityError(
+                    f"broker position quantity must be finite: {symbol}"
+                )
+
+            if math.isclose(quantity, 0.0, abs_tol=1e-12):
+                continue
+
+            if quantity > 0:
+                continue  # LONG positions do not reserve cash
+
+            # Open SHORT: the cover cost must be knowable NOW.
+            if symbol not in mark_prices:
+                raise PortfolioEquityError(
+                    f"missing mark price for open position: {symbol}"
+                )
+
+            price = mark_prices[symbol]
+
+            if (
+                isinstance(price, bool)
+                or not isinstance(price, (int, float))
+                or not math.isfinite(price)
+                or price <= 0
+            ):
+                raise PortfolioEquityError(
+                    f"invalid mark price for {symbol}: {price!r}"
+                )
+
+            cover_cost = (
+                abs(quantity)
+                * float(price)
+                * (1.0 + self.fee_pct / 100.0)
+            )
+
+            if not math.isfinite(cover_cost):
+                raise PortfolioEquityError(
+                    f"non-finite short cover cost for {symbol}"
+                )
+
+            short_reserve += cover_cost
+
+            if not math.isfinite(short_reserve):
+                raise PortfolioEquityError("non-finite short cover reserve")
+
+        free_cash = self.cash - short_reserve
+
+        if not math.isfinite(free_cash):
+            raise PortfolioEquityError("non-finite spendable cash")
+
+        return max(0.0, free_cash)
 
     def portfolio_equity(
         self,

@@ -175,13 +175,20 @@ class ExecutionEngine:
             if replayed is not None:
                 return TradeExecution(result=_replay_failure(replayed))
 
-        equity = self._calculate_portfolio_equity(
+        equity, mark_prices = self._calculate_portfolio_valuation(
             symbol=symbol,
             entry_price=entry_price,
             timestamp=timestamp,
         )
 
         if side == "LONG":
+            # Short-collateral reservation: a new LONG can never spend
+            # cash an open SHORT may need to be bought back (cover cost
+            # at the current mark plus the closing fee).
+            cash_available = self.broker.spendable_cash(
+                mark_prices=mark_prices,
+            )
+
             decision = self.risk_manager.evaluate_trade(
                 equity=equity,
                 entry_price=entry_price,
@@ -189,7 +196,7 @@ class ExecutionEngine:
                 timestamp=timestamp,
                 fee_rate=self.broker.fee_pct / 100.0,
                 fee_pct=self.broker.fee_pct,
-                cash_available=self.broker.cash,
+                cash_available=cash_available,
             )
         else:
             decision = self.risk_manager.evaluate_trade(
@@ -498,13 +505,13 @@ class ExecutionEngine:
             self.broker, self.position_manager
         )
 
-    def _calculate_portfolio_equity(
+    def _calculate_portfolio_valuation(
         self,
         *,
         symbol: str,
         entry_price: float,
         timestamp: datetime,
-    ) -> float:
+    ) -> tuple[float, dict[str, float]]:
         if (
             isinstance(entry_price, bool)
             or not isinstance(entry_price, (int, float))
@@ -592,5 +599,20 @@ class ExecutionEngine:
             raise PortfolioEquityError(
                 "portfolio equity must be greater than zero"
             )
+
+        return equity, mark_prices
+
+    def _calculate_portfolio_equity(
+        self,
+        *,
+        symbol: str,
+        entry_price: float,
+        timestamp: datetime,
+    ) -> float:
+        equity, _ = self._calculate_portfolio_valuation(
+            symbol=symbol,
+            entry_price=entry_price,
+            timestamp=timestamp,
+        )
 
         return equity
