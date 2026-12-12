@@ -15,7 +15,7 @@ Architecture guarantees:
 from __future__ import annotations
 
 import argparse
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import json
@@ -386,6 +386,88 @@ class ResearchGateOutcome:
         return "\n".join(lines)
 
 
+@dataclass(frozen=True, slots=True)
+class BatchResearchGateOutcome:
+    """Deterministic batch result over symbol x timeframe screening runs."""
+
+    evaluated_at: datetime
+    outcomes: tuple[ResearchGateOutcome, ...]
+
+    @property
+    def total_runs(self) -> int:
+        return len(self.outcomes)
+
+    @property
+    def quality_passed_count(self) -> int:
+        return sum(1 for item in self.outcomes if item.data_quality.passed)
+
+    @property
+    def approved_outcomes(self) -> tuple[ResearchGateOutcome, ...]:
+        return tuple(item for item in self.outcomes if item.approved)
+
+    @property
+    def approved_count(self) -> int:
+        return len(self.approved_outcomes)
+
+    @property
+    def any_approved(self) -> bool:
+        return self.approved_count > 0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "evaluated_at": self.evaluated_at.isoformat(),
+            "summary": {
+                "total_runs": self.total_runs,
+                "quality_passed": self.quality_passed_count,
+                "approved": self.approved_count,
+                "any_approved": self.any_approved,
+            },
+            "outcomes": [item.to_dict() for item in self.outcomes],
+        }
+
+    def format_summary(self) -> str:
+        lines = [
+            f"Batch Research Gate: total={self.total_runs} "
+            f"quality_passed={self.quality_passed_count} approved={self.approved_count}",
+            f"Evaluated at: {self.evaluated_at.isoformat()}",
+        ]
+
+        for item in self.outcomes:
+            quality_passed = item.data_quality.passed
+            verdict = (
+                item.deployment_decision.verdict
+                if item.deployment_decision is not None
+                else "DATA_BLOCKED"
+            )
+            selected = (
+                item.batch_result.selected_candidate_id
+                if item.batch_result is not None
+                else None
+            )
+            line = (
+                f"{item.data_quality.symbol} {item.data_quality.timeframe}: "
+                f"quality_passed={quality_passed} verdict={verdict} "
+                f"selected_candidate_id={selected!r}"
+            )
+
+            detail = None
+            if not quality_passed and item.data_quality.issues:
+                detail = item.data_quality.issues[0]
+            elif (
+                item.deployment_decision is not None
+                and not item.approved
+                and item.deployment_decision.reasons
+            ):
+                detail = item.deployment_decision.reasons[0]
+
+            if detail:
+                line += f" | {detail}"
+
+            lines.append(line)
+
+        return "\n".join(lines)
+
+
 def default_research_candidates() -> tuple[ResearchCandidate, ...]:
     """Deterministic baseline candidate using ATLAS's shipped rule-based strategy."""
     return (
@@ -514,6 +596,94 @@ def run_research_gate(
     )
 
 
+def run_batch_research_gate(
+    *,
+    symbols: Sequence[str],
+    timeframes: Sequence[str] = ("1m",),
+    raw_frames: Mapping[tuple[str, str], pd.DataFrame] | None = None,
+    source: str = "sqlite",
+    candidates: Sequence[ResearchCandidate] | None = None,
+    quality_config: DataQualityConfig | None = None,
+    walk_forward_config: WalkForwardConfig | None = None,
+    evaluation_policy: StrategyEvaluationPolicy | None = None,
+    ranking_policy: RankingPolicy | None = None,
+    deployment_policy: DeploymentPolicy | None = None,
+    selection_provider: SelectionProvider | None = None,
+    evaluation_time: datetime | None = None,
+) -> BatchResearchGateOutcome:
+    """
+    Screen multiple ``(symbol, timeframe)`` targets through the single-run
+    gate in deterministic order, sharing one ``evaluated_at`` timestamp.
+
+    Fail closed on malformed screening inputs: bare strings are rejected
+    with TypeError, empty/blank selections and invalid timeframes with
+    ValueError. A ``raw_frames`` miss falls back to the read-only SQLite
+    loader for that pair (same as the single-run path with no frame).
+    """
+    if isinstance(symbols, (str, bytes)):
+        raise TypeError("symbols must be a sequence of symbols, not a single string")
+    if isinstance(timeframes, (str, bytes)):
+        raise TypeError(
+            "timeframes must be a sequence of timeframes, not a single string"
+        )
+
+    normalized_symbols: list[str] = []
+    seen_symbols: set[str] = set()
+    for entry in symbols:
+        if not isinstance(entry, str) or not entry.strip():
+            raise ValueError("every symbol must be a non-blank string")
+        normalized = entry.strip().upper()
+        if normalized not in seen_symbols:
+            seen_symbols.add(normalized)
+            normalized_symbols.append(normalized)
+    if not normalized_symbols:
+        raise ValueError("symbols cannot be empty")
+
+    normalized_timeframes: list[str] = []
+    seen_timeframes: set[str] = set()
+    for entry in timeframes:
+        if not isinstance(entry, str) or not entry.strip():
+            raise ValueError("every timeframe must be a non-blank string")
+        normalized_tf = entry.strip()
+        _timeframe_seconds(normalized_tf)  # validate upfront, fail closed
+        if normalized_tf not in seen_timeframes:
+            seen_timeframes.add(normalized_tf)
+            normalized_timeframes.append(normalized_tf)
+    if not normalized_timeframes:
+        raise ValueError("timeframes cannot be empty")
+
+    now = evaluation_time or datetime.now(timezone.utc)
+    if not isinstance(now, datetime) or now.utcoffset() is None:
+        raise ValueError("evaluation_time must be a timezone-aware datetime")
+
+    results: list[ResearchGateOutcome] = []
+    for symbol in normalized_symbols:
+        for timeframe in normalized_timeframes:
+            frame = (
+                raw_frames.get((symbol, timeframe))
+                if raw_frames is not None
+                else None
+            )
+            results.append(
+                run_research_gate(
+                    symbol=symbol,
+                    timeframe=timeframe,
+                    raw_frame=frame,
+                    source=source,
+                    candidates=candidates,
+                    quality_config=quality_config,
+                    walk_forward_config=walk_forward_config,
+                    evaluation_policy=evaluation_policy,
+                    ranking_policy=ranking_policy,
+                    deployment_policy=deployment_policy,
+                    selection_provider=selection_provider,
+                    evaluation_time=now,
+                )
+            )
+
+    return BatchResearchGateOutcome(evaluated_at=now, outcomes=tuple(results))
+
+
 # ---------------------------------------------------------------------------
 # Read-only CLI entrypoint
 # ---------------------------------------------------------------------------
@@ -530,6 +700,8 @@ def build_cli_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--symbol", type=str, default="BTCUSDT", help="Symbol to evaluate (default: BTCUSDT).")
     parser.add_argument("--timeframe", type=str, default="1m", help="Candle timeframe (default: 1m).")
+    parser.add_argument("--symbols", nargs="+", default=None, help="Optional list of symbols for batch screening.")
+    parser.add_argument("--timeframes", nargs="+", default=None, help="Optional list of timeframes for batch screening.")
     parser.add_argument("--train-bars", type=int, default=60, help="Walk-forward train window bars (default: 60).")
     parser.add_argument("--test-bars", type=int, default=20, help="Walk-forward test window bars (default: 20).")
     parser.add_argument("--step-bars", type=int, default=20, help="Walk-forward step bars (default: 20).")
@@ -552,23 +724,49 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_cli_parser()
     args = parser.parse_args(argv)
 
-    outcome = run_research_gate(
-        symbol=args.symbol.strip().upper(),
-        timeframe=args.timeframe.strip(),
-        quality_config=DataQualityConfig(max_gap_ratio=args.max_gap_ratio),
-        walk_forward_config=WalkForwardConfig(
-            train_bars=args.train_bars,
-            test_bars=args.test_bars,
-            step_bars=args.step_bars,
-        ),
+    quality_config = DataQualityConfig(max_gap_ratio=args.max_gap_ratio)
+    walk_forward_config = WalkForwardConfig(
+        train_bars=args.train_bars,
+        test_bars=args.test_bars,
+        step_bars=args.step_bars,
+    )
+
+    # Single-target path: unchanged when neither batch flag is supplied.
+    if args.symbols is None and args.timeframes is None:
+        outcome = run_research_gate(
+            symbol=args.symbol.strip().upper(),
+            timeframe=args.timeframe.strip(),
+            quality_config=quality_config,
+            walk_forward_config=walk_forward_config,
+        )
+
+        if args.json:
+            print(json.dumps(outcome.to_dict(), indent=2, allow_nan=False))
+        else:
+            print(outcome.format_summary())
+
+        if args.strict_exit and not outcome.approved:
+            return 2
+        return 0
+
+    target_symbols = args.symbols if args.symbols is not None else [args.symbol]
+    target_timeframes = (
+        args.timeframes if args.timeframes is not None else [args.timeframe]
+    )
+
+    batch = run_batch_research_gate(
+        symbols=target_symbols,
+        timeframes=target_timeframes,
+        quality_config=quality_config,
+        walk_forward_config=walk_forward_config,
     )
 
     if args.json:
-        print(json.dumps(outcome.to_dict(), indent=2, allow_nan=False))
+        print(json.dumps(batch.to_dict(), indent=2, allow_nan=False))
     else:
-        print(outcome.format_summary())
+        print(batch.format_summary())
 
-    if args.strict_exit and not outcome.approved:
+    if args.strict_exit and not batch.any_approved:
         return 2
     return 0
 

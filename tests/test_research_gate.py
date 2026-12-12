@@ -18,6 +18,7 @@ import pytest
 import app.analysis.research_gate as research_gate_module
 from app.analysis.research_gate import (
     DataQualityConfig,
+    run_batch_research_gate,
     run_research_gate,
     validate_ohlcv_frame,
 )
@@ -336,3 +337,141 @@ def test_run_research_gate_end_to_end_hold_and_cli_json(tmp_path, monkeypatch, c
     assert "positions" not in names_after
     assert "trade_journal" not in names_after
     assert counts_after == counts_before
+
+
+# ---------------------------------------------------------------------------
+# 5. Phase 5 P3: multi-symbol & multi-timeframe batch screening
+# ---------------------------------------------------------------------------
+
+
+def test_run_batch_research_gate_evaluates_multiple_symbols_and_timeframes():
+    corrupt = make_frame(valid_rows(160, base=300.0))
+    corrupt = pd.concat([corrupt, corrupt.iloc[[-1]]], ignore_index=True)
+
+    raw_frames = {
+        ("BTCUSDT", "1m"): make_frame(valid_rows(160, base=100.0)),
+        ("BTCUSDT", "5m"): make_frame(valid_rows(160, base=200.0)),
+        ("ETHUSDT", "1m"): make_frame(valid_rows(160, base=50.0)),
+        ("ETHUSDT", "5m"): corrupt,
+    }
+
+    batch = run_batch_research_gate(
+        symbols=["BTCUSDT", "ETHUSDT"],
+        timeframes=["1m", "5m"],
+        raw_frames=raw_frames,
+        evaluation_time=TS,
+    )
+
+    assert batch.total_runs == 4
+    assert batch.quality_passed_count == 3
+    assert [
+        (item.data_quality.symbol, item.data_quality.timeframe)
+        for item in batch.outcomes
+    ] == [
+        ("BTCUSDT", "1m"),
+        ("BTCUSDT", "5m"),
+        ("ETHUSDT", "1m"),
+        ("ETHUSDT", "5m"),
+    ]
+    assert batch.evaluated_at == TS
+    assert all(item.evaluated_at == TS for item in batch.outcomes)
+
+    assert json.dumps(batch.to_dict(), allow_nan=False) is not None
+    assert "DATA_BLOCKED" in batch.format_summary()
+
+
+def test_run_batch_research_gate_rejects_invalid_inputs():
+    with pytest.raises(TypeError):
+        run_batch_research_gate(symbols="BTCUSDT")
+
+    with pytest.raises(TypeError):
+        run_batch_research_gate(symbols=["BTCUSDT"], timeframes="1m")
+
+    with pytest.raises(ValueError):
+        run_batch_research_gate(symbols=[])
+
+    with pytest.raises(ValueError):
+        run_batch_research_gate(symbols=["BTCUSDT"], timeframes=[])
+
+    with pytest.raises(ValueError):
+        run_batch_research_gate(symbols=["BTCUSDT", "  "])
+
+    with pytest.raises(ValueError):
+        run_batch_research_gate(symbols=["BTCUSDT"], timeframes=["99x"])
+
+
+def test_cli_batch_mode_json_and_strict_exit(tmp_path, monkeypatch, capsys):
+    import sqlite3
+
+    from app.database import connection as connection_module
+    from app.database.models import (
+        initialize_candle_database,
+        initialize_database,
+        save_candle,
+    )
+    from app.market.models import Candle
+
+    isolated_path = tmp_path / "research_gate_batch.db"
+    monkeypatch.setattr(connection_module, "DATABASE_PATH", isolated_path)
+    monkeypatch.setattr(connection_module, "DATA_DIR", tmp_path)
+
+    initialize_database()
+    initialize_candle_database()
+
+    def table_names():
+        raw = sqlite3.connect(str(isolated_path))
+        raw.row_factory = sqlite3.Row
+        try:
+            return {
+                row["name"]
+                for row in raw.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+        finally:
+            raw.close()
+
+    trading_tables = {"paper_account", "positions", "trade_journal"}
+    names_before = table_names()
+    assert not (names_before & trading_tables)
+
+    # Valid BTCUSDT 1m candles; ETHUSDT 1m intentionally missing.
+    for i, (o, h, l, c) in enumerate(valid_rows(160, base=100.0)):
+        save_candle(
+            Candle(
+                symbol="BTCUSDT",
+                timeframe="1m",
+                open=o,
+                high=h,
+                low=l,
+                close=c,
+                volume=100.0,
+                timestamp=TS + timedelta(minutes=i),
+            )
+        )
+
+    exit_code = research_gate_module.main(
+        [
+            "--symbols",
+            "BTCUSDT",
+            "ETHUSDT",
+            "--timeframes",
+            "1m",
+            "--json",
+            "--strict-exit",
+        ]
+    )
+    captured = capsys.readouterr()
+
+    assert exit_code == 2
+
+    payload = json.loads(captured.out)
+    assert payload["summary"]["total_runs"] == 2
+    assert payload["summary"]["quality_passed"] == 1
+    assert [
+        outcome["data_quality"]["symbol"] for outcome in payload["outcomes"]
+    ] == ["BTCUSDT", "ETHUSDT"]
+
+    names_after = table_names()
+    assert not (names_after & trading_tables)
+    assert names_after == names_before
