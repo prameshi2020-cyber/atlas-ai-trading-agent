@@ -232,3 +232,106 @@ def test_walk_forward_allows_valid_multiple_window_configs(train_bars, test_bars
 
     assert result.total_windows >= 1
     assert result.total_windows == len(result.windows)
+
+
+# --- Fail-closed aggregate threshold enforcement (Phase 5 P2) -----------------
+# Every individual window passes (failed_windows == 0), yet a configured
+# aggregate OOS threshold is breached. robustness_decision must be FAIL:
+# PASS is reserved for reasons == [].
+
+
+def test_walk_forward_fails_closed_when_aggregate_oos_return_below_minimum():
+    data = _build_dataset(120)
+    engine = WalkForwardEngine(strategy_factory=lambda: ScriptedStrategy(["BUY", "HOLD", "HOLD"]))
+
+    baseline = engine.run(data, WalkForwardConfig(train_bars=30, test_bars=10, step_bars=10))
+    assert baseline.failed_windows == 0
+
+    config = WalkForwardConfig(
+        train_bars=30,
+        test_bars=10,
+        step_bars=10,
+        minimum_oos_return_pct=baseline.aggregate_oos_return_pct + 1.0,
+    )
+    result = engine.run(data, config)
+
+    assert result.failed_windows == 0
+    assert result.robustness_decision == "FAIL"
+    assert "Aggregate OOS return" in " ".join(result.reasons)
+
+
+def test_walk_forward_fails_closed_when_max_oos_drawdown_exceeded():
+    data = _build_dataset(120)
+    engine = WalkForwardEngine(strategy_factory=lambda: ScriptedStrategy(["BUY", "HOLD", "HOLD"]))
+
+    baseline = engine.run(data, WalkForwardConfig(train_bars=30, test_bars=10, step_bars=10))
+    assert baseline.failed_windows == 0
+
+    max_oos_drawdown = max(
+        window.out_of_sample_result.max_drawdown_pct for window in baseline.windows
+    )
+
+    config = WalkForwardConfig(
+        train_bars=30,
+        test_bars=10,
+        step_bars=10,
+        maximum_oos_drawdown_pct=max_oos_drawdown / 2,
+    )
+    result = engine.run(data, config)
+
+    assert result.failed_windows == 0
+    assert result.robustness_decision == "FAIL"
+    assert "Maximum OOS drawdown" in " ".join(result.reasons)
+
+
+def _dip_dataset() -> pd.DataFrame:
+    # Repeating 10-bar pattern: rise, dip below entry, recover. With the
+    # scripted SELL at the dip and BUY on the recovery, every OOS slice
+    # books one small loss and one larger win (finite profit factor,
+    # positive net return, window still passes).
+    pattern = [100.0, 101.0, 102.0, 103.0, 104.0, 99.0, 98.0, 103.0, 105.0, 107.0]
+    rows = []
+    previous = 100.0
+
+    for block in range(12):
+        for index, close in enumerate(pattern):
+            price = close + block * 20.0
+            rows.append(
+                make_row(
+                    TS[block * 10 + index],
+                    previous,
+                    max(previous, price) + 0.3,
+                    min(previous, price) - 0.3,
+                    price,
+                    atr=1.0,
+                )
+            )
+            previous = price
+
+    return make_df(rows)
+
+
+def test_walk_forward_fails_closed_when_window_profit_factor_below_minimum():
+    data = _dip_dataset()
+    actions = ["BUY", "HOLD", "HOLD", "HOLD", "HOLD", "HOLD", "SELL", "BUY", "HOLD", "HOLD"]
+    engine = WalkForwardEngine(strategy_factory=lambda: ScriptedStrategy(actions))
+
+    baseline = engine.run(data, WalkForwardConfig(train_bars=30, test_bars=10, step_bars=10))
+    assert baseline.failed_windows == 0
+
+    minimum_window_profit_factor = min(
+        window.out_of_sample_result.profit_factor for window in baseline.windows
+    )
+    assert minimum_window_profit_factor != float("inf")
+
+    config = WalkForwardConfig(
+        train_bars=30,
+        test_bars=10,
+        step_bars=10,
+        minimum_oos_profit_factor=minimum_window_profit_factor + 1.0,
+    )
+    result = engine.run(data, config)
+
+    assert result.failed_windows == 0
+    assert result.robustness_decision == "FAIL"
+    assert "profit factor" in " ".join(result.reasons)

@@ -320,12 +320,12 @@ class WalkForwardEngine:
 
         if not reasons:
             robustness_decision: RobustnessDecision = "PASS"
-        elif failed_windows > 0 and oos_pass_rate_pct < config.minimum_oos_pass_rate_pct:
-            robustness_decision = "FAIL"
-        elif failed_windows > 0:
-            robustness_decision = "REVIEW"
         else:
-            robustness_decision = "PASS"
+            # Fail closed: any recorded OOS robustness criterion breach in
+            # `reasons` (pass-rate, drawdown, aggregate return or profit
+            # factor) fails the verdict, even when every individual window
+            # passed. PASS is reserved for reasons == [] by construction.
+            robustness_decision = "FAIL"
 
         return WalkForwardResult(
             windows=windows,
