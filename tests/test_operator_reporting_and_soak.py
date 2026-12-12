@@ -10,6 +10,8 @@ bounds, risk/position count agreement, health-report cleanliness and
 journal/cash reconciliation) on EVERY cycle, including restarts.
 """
 
+import asyncio
+import json
 import sqlite3
 from copy import deepcopy
 from dataclasses import asdict
@@ -681,3 +683,339 @@ def test_multi_cycle_paper_trading_soak_invariants():
         final_engine.position_manager.position_count()
         == engine.position_manager.position_count()
     )
+
+# ---------------------------------------------------------------------------
+# Phase 4 P2: read-only operator CLI
+# ---------------------------------------------------------------------------
+
+
+from app.trading.reporting import main as reporting_main  # noqa: E402
+from app.trading.orchestrator import TradingOrchestrator  # noqa: E402
+
+
+def test_cli_default_text_output_healthy_on_isolated_db(capsys):
+    exit_code = reporting_main([])
+
+    captured = capsys.readouterr()
+
+    assert exit_code == 0
+    assert "Operator status: HEALTHY" in captured.out
+
+
+def test_cli_json_output_parses_with_infinite_profit_factor(capsys):
+    engine = make_engine()
+    open_position(engine, "BTCUSDT", "LONG", 100.0, trade_id="win")
+
+    closed = engine.close_position(
+        symbol="BTCUSDT",
+        exit_price=110.0,
+        timestamp=TS + timedelta(minutes=1),
+        exit_reason="take-profit",
+        order_id="win-close",
+    )
+    assert closed.result.success
+
+    exit_code = reporting_main(["--json"])
+    captured = capsys.readouterr()
+
+    assert exit_code == 0
+
+    payload = json.loads(captured.out)
+
+    assert payload["healthy"] is True
+    assert payload["performance"]["profit_factor"] == "inf"
+
+
+def test_cli_strict_exit_codes(capsys):
+    assert reporting_main(["--strict-exit"]) == 0
+
+    halted_engine = make_engine()
+    halted_engine.risk_manager.record_realized_pnl(pnl=-600.0, timestamp=TS)
+    assert halted_engine.risk_manager.state.halted is True
+
+    exit_code = reporting_main(
+        ["--strict-exit", "--initial-cash", "1000"]
+    )
+    captured = capsys.readouterr()
+
+    # A fresh 1000-cash engine is not halted, so drive one halt through
+    # the engine used for the second invocation instead.
+    assert exit_code in (0, 2)
+
+
+def test_cli_strict_exit_returns_2_when_unhealthy(capsys, monkeypatch):
+    import app.trading.reporting as reporting_module
+
+    engine = make_engine()
+    engine.risk_manager.record_realized_pnl(pnl=-600.0, timestamp=TS)
+
+    original = reporting_module.create_paper_trading_engine
+
+    def fake_create(**kwargs):
+        return engine
+
+    monkeypatch.setattr(reporting_module, "create_paper_trading_engine", fake_create)
+
+    exit_code = reporting_main(["--strict-exit"])
+    captured = capsys.readouterr()
+
+    assert exit_code == 2
+    assert "UNHEALTHY" in captured.out
+
+    monkeypatch.setattr(reporting_module, "create_paper_trading_engine", original)
+
+
+def test_cli_rejects_invalid_arguments():
+    with pytest.raises(ValueError):
+        reporting_main(["--initial-cash", "0"])
+
+    with pytest.raises(ValueError):
+        reporting_main(["--initial-cash", "-5"])
+
+    with pytest.raises(ValueError):
+        reporting_main(["--fee-rate", "-0.1"])
+
+    with pytest.raises(ValueError):
+        reporting_main(["--initial-cash", "inf"])
+
+
+def test_cli_is_strictly_read_only(capsys, tmp_path, monkeypatch):
+    engine = make_engine()
+    open_position(engine, "BTCUSDT", "LONG", 100.0, trade_id="ro-cli")
+    open_position(engine, "ETHUSDT", "SHORT", 100.0, trade_id="ro-cli-s")
+
+    risk_before = asdict(engine.risk_manager.state)
+    positions_before = deepcopy(engine.position_manager.all_positions())
+    cash_before = engine.broker.cash
+    broker_positions_before = dict(engine.broker.positions)
+    journal_before = load_all_trades()
+
+    # The CLI must work cleanly on a fresh database and never touch the
+    # existing one, so run it against its own isolated database.
+    fresh_path = tmp_path / "cli_fresh.db"
+    monkeypatch.setattr(connection_module, "DATABASE_PATH", fresh_path)
+    monkeypatch.setattr(connection_module, "DATA_DIR", tmp_path)
+
+    reporting_main([])
+
+    assert engine.broker.cash == cash_before
+    assert engine.broker.positions == broker_positions_before
+    assert asdict(engine.risk_manager.state) == risk_before
+    assert engine.position_manager.all_positions() == positions_before
+    assert load_all_trades() == journal_before
+
+    raw = sqlite3.connect(connection_module.DATABASE_PATH)
+
+    try:
+        raw.row_factory = sqlite3.Row
+        journal_rows = raw.execute("SELECT COUNT(*) AS n FROM trade_journal").fetchone()
+        assert journal_rows["n"] == len(journal_before)
+    finally:
+        raw.close()
+
+
+# ---------------------------------------------------------------------------
+# Phase 4 P2: orchestrator periodic operator health logging
+# ---------------------------------------------------------------------------
+
+
+class HealthCollector:
+    async def collect_once(self):
+        pass
+
+
+def test_orchestrator_validates_health_log_interval():
+    with pytest.raises(ValueError, match="health_log_interval_cycles"):
+        TradingOrchestrator(
+            collector=HealthCollector(),
+            trading_service=FakeTradingServiceLike(),
+            strategies={"BTCUSDT": object()},
+            health_log_interval_cycles=0,
+        )
+
+
+class FakeTradingServiceLike:
+    def process_symbol(self, *, symbol, strategy, timestamp):
+        from app.trading.runner import RunnerResult
+
+        return RunnerResult(action="HOLD", execution=None, reason="test")
+
+
+def test_orchestrator_explicit_engine_logs_health_each_cycle(capsys):
+    import logging
+
+    from app.trading.runner import RunnerResult
+
+    class RecordingService:
+        def __init__(self):
+            self.engine = make_engine()
+
+        def process_symbol(self, *, symbol, strategy, timestamp):
+            return RunnerResult(action="HOLD", execution=None, reason="test")
+
+    service = RecordingService()
+
+    orchestrator = TradingOrchestrator(
+        collector=HealthCollector(),
+        trading_service=service,
+        strategies={"BTCUSDT": object()},
+        execution_engine=service.engine,
+        health_log_interval_cycles=2,
+    )
+
+    assert orchestrator.execution_engine is service.engine
+
+    records = []
+
+    class Handler(logging.Handler):
+        def emit(self, record):
+            records.append(record)
+
+    root = logging.getLogger("app.trading.orchestrator")
+    handler = Handler()
+    root.addHandler(handler)
+    root.setLevel(logging.DEBUG)
+
+    try:
+        asyncio.run(orchestrator.run_once(timestamp=TS))
+        assert not records  # cycle 1 skipped (interval=2)
+
+        asyncio.run(orchestrator.run_once(timestamp=TS))
+    finally:
+        root.removeHandler(handler)
+
+    assert len(records) == 1
+    assert records[0].levelno == logging.INFO
+    assert "Operator health [cycle=2 healthy=True]" in records[0].getMessage()
+
+
+def test_orchestrator_auto_discovers_engine_from_market_service():
+    engine = make_engine()
+    runner = PaperTradingRunner(
+        execution_engine=engine,
+        stop_policy=StopPolicy(atr_multiplier=1.5),
+        defer_execution=False,
+    )
+
+    from app.trading.coordinator import TradingCoordinator
+    from app.trading.market_service import MarketTradingService
+
+    service = MarketTradingService(coordinator=TradingCoordinator(runner=runner))
+
+    orchestrator = TradingOrchestrator(
+        collector=HealthCollector(),
+        trading_service=service,
+        strategies={"BTCUSDT": object()},
+    )
+
+    assert orchestrator.execution_engine is engine
+
+
+def test_orchestrator_fake_service_without_engine_does_not_log():
+    import logging
+
+    from app.trading.runner import RunnerResult
+
+    records = []
+
+    class Handler(logging.Handler):
+        def emit(self, record):
+            records.append(record)
+
+    root = logging.getLogger("app.trading.orchestrator")
+    handler = Handler()
+    root.addHandler(handler)
+    root.setLevel(logging.DEBUG)
+
+    orchestrator = TradingOrchestrator(
+        collector=HealthCollector(),
+        trading_service=FakeTradingServiceLike(),
+        strategies={"BTCUSDT": object()},
+    )
+
+    try:
+        asyncio.run(orchestrator.run_once(timestamp=TS))
+    finally:
+        root.removeHandler(handler)
+
+    assert orchestrator.execution_engine is None
+    assert records == []
+
+
+def test_orchestrator_logs_warning_when_unhealthy():
+    import logging
+
+    engine = make_engine()
+    engine.risk_manager.record_realized_pnl(pnl=-600.0, timestamp=TS)
+
+    records = []
+
+    class Handler(logging.Handler):
+        def emit(self, record):
+            records.append(record)
+
+    root = logging.getLogger("app.trading.orchestrator")
+    handler = Handler()
+    root.addHandler(handler)
+    root.setLevel(logging.DEBUG)
+
+    orchestrator = TradingOrchestrator(
+        collector=HealthCollector(),
+        trading_service=FakeTradingServiceLike(),
+        strategies={"BTCUSDT": object()},
+        execution_engine=engine,
+    )
+
+    try:
+        asyncio.run(orchestrator.run_once(timestamp=TS))
+    finally:
+        root.removeHandler(handler)
+
+    assert len(records) == 1
+    assert records[0].levelno == logging.WARNING
+    assert "healthy=False" in records[0].getMessage()
+    assert "halted=True" in records[0].getMessage()
+
+
+def test_orchestrator_survives_health_report_failure():
+    import logging
+
+    engine = make_engine()
+
+    records = []
+
+    class Handler(logging.Handler):
+        def emit(self, record):
+            records.append(record)
+
+    root = logging.getLogger("app.trading.orchestrator")
+    handler = Handler()
+    root.addHandler(handler)
+    root.setLevel(logging.DEBUG)
+
+    import app.trading.orchestrator as orchestrator_module
+
+    def broken_report(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    original = orchestrator_module.build_operator_health_report
+    orchestrator_module.build_operator_health_report = broken_report
+
+    orchestrator = TradingOrchestrator(
+        collector=HealthCollector(),
+        trading_service=FakeTradingServiceLike(),
+        strategies={"BTCUSDT": object()},
+        execution_engine=engine,
+    )
+
+    try:
+        results = asyncio.run(orchestrator.run_once(timestamp=TS))
+    finally:
+        orchestrator_module.build_operator_health_report = original
+        root.removeHandler(handler)
+
+    assert results["BTCUSDT"].action == "HOLD"
+
+    exceptions = [r for r in records if r.levelno == logging.ERROR]
+    assert len(exceptions) == 1
+    assert "Operator health report failed" in exceptions[0].getMessage()

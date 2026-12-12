@@ -4,6 +4,8 @@ import asyncio
 import logging
 from datetime import datetime, timezone
 
+from app.trading.execution import ExecutionEngine
+from app.trading.reporting import build_operator_health_report
 from app.trading.runner import RunnerResult
 
 
@@ -35,6 +37,8 @@ class TradingOrchestrator:
         trading_service,
         strategies: dict[str, object],
         interval_seconds: int = 60,
+        execution_engine: ExecutionEngine | None = None,
+        health_log_interval_cycles: int = 1,
     ) -> None:
         if collector is None:
             raise ValueError("collector is required")
@@ -52,10 +56,34 @@ class TradingOrchestrator:
                 "interval_seconds must be greater than zero"
             )
 
+        if health_log_interval_cycles < 1:
+            raise ValueError(
+                "health_log_interval_cycles must be at least 1"
+            )
+
         self.collector = collector
         self.trading_service = trading_service
         self.strategies = strategies
         self.interval_seconds = interval_seconds
+        self.health_log_interval_cycles = health_log_interval_cycles
+
+        candidate = getattr(
+            getattr(
+                getattr(trading_service, "coordinator", None),
+                "runner",
+                None,
+            ),
+            "execution_engine",
+            None,
+        )
+
+        self.execution_engine = (
+            execution_engine
+            if execution_engine is not None
+            else (candidate if isinstance(candidate, ExecutionEngine) else None)
+        )
+
+        self._cycle_count = 0
 
     async def run_once(
         self,
@@ -115,6 +143,41 @@ class TradingOrchestrator:
                     action="REJECT",
                     execution=None,
                     reason="trading service error",
+                )
+
+        # Periodic operator health logging (never interrupts trading).
+        self._cycle_count += 1
+
+        if (
+            self.execution_engine is not None
+            and self._cycle_count % self.health_log_interval_cycles == 0
+        ):
+            try:
+                report = build_operator_health_report(
+                    self.execution_engine,
+                    evaluation_time=timestamp,
+                    include_journal=False,
+                )
+
+                log = logger.info if report.healthy else logger.warning
+                log(
+                    "Operator health [cycle=%d healthy=%s]: cash=%.2f "
+                    "spendable=%s equity=%s drawdown=%s halted=%s "
+                    "positions=%d/%d issues=%s",
+                    self._cycle_count,
+                    report.healthy,
+                    report.cash,
+                    report.spendable_cash,
+                    report.portfolio_equity,
+                    report.current_drawdown_pct,
+                    report.halted,
+                    report.open_position_count,
+                    report.max_concurrent_positions,
+                    report.issues,
+                )
+            except Exception:
+                logger.exception(
+                    "Operator health report failed (trading continues)"
                 )
 
         return results

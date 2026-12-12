@@ -15,6 +15,8 @@ work on a fresh database.
 
 from __future__ import annotations
 
+import argparse
+import json
 import math
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -25,6 +27,14 @@ from app.trading.execution import ExecutionEngine, verify_holdings_consistency
 from app.trading.intent_manager import load_pending_intents
 from app.trading.journal import initialize_trade_journal
 from app.trading.price_provider import PortfolioEquityError
+from app.trading.bootstrap import create_paper_trading_engine
+from app.trading.price_provider import DatabaseMarkPriceProvider
+from app.database.models import (
+    initialize_candle_database,
+    initialize_database,
+    initialize_pending_intents_database,
+    initialize_position_database,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,13 +101,15 @@ class OperatorHealthReport:
                 "total_trades": self.performance.total_trades,
                 "winning_trades": self.performance.winning_trades,
                 "losing_trades": self.performance.losing_trades,
-                "win_rate_pct": self.performance.win_rate_pct,
-                "gross_profit": self.performance.gross_profit,
-                "gross_loss": self.performance.gross_loss,
-                "net_pnl": self.performance.net_pnl,
-                "profit_factor": self.performance.profit_factor,
-                "expectancy": self.performance.expectancy,
-                "total_fees": self.performance.total_fees,
+                "win_rate_pct": _json_safe(self.performance.win_rate_pct),
+                "gross_profit": _json_safe(self.performance.gross_profit),
+                "gross_loss": _json_safe(self.performance.gross_loss),
+                "net_pnl": _json_safe(self.performance.net_pnl),
+                "profit_factor": _json_safe_profit_factor(
+                    self.performance.profit_factor,
+                ),
+                "expectancy": _json_safe(self.performance.expectancy),
+                "total_fees": _json_safe(self.performance.total_fees),
             }
 
         return {
@@ -218,6 +230,29 @@ class OperatorHealthReport:
         return "\n".join(lines)
 
 
+def _json_safe(value: Any) -> Any:
+    """
+    Convert a scalar so ``json.dumps(..., allow_nan=False)`` never fails:
+    non-finite floats become ``None``; everything else passes through.
+    """
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+
+    return value
+
+
+def _json_safe_profit_factor(value: Any) -> Any:
+    """
+    Profit factor is unbounded above by contract (no losing trades), so a
+    positive infinity is serialized as the string ``"inf"`` while other
+    non-finite values (NaN, -inf) fail closed to ``None``.
+    """
+    if isinstance(value, float) and math.isinf(value):
+        return "inf" if value > 0 else None
+
+    return _json_safe(value)
+
+
 def _validate_quote(
     quote,
     *,
@@ -294,9 +329,7 @@ def build_operator_health_report(
         or evaluation_time.tzinfo is None
         or evaluation_time.utcoffset() is None
     ):
-        raise ValueError(
-            "evaluation_time must be timezone-aware"
-        )
+        raise ValueError("evaluation_time must be timezone-aware")
 
     eval_utc = evaluation_time.astimezone(timezone.utc)
     issues: list[str] = []
@@ -314,9 +347,11 @@ def build_operator_health_report(
     config = engine.risk_manager.config
 
     cash = engine.broker.cash
-    cash_finite = not isinstance(cash, bool) and isinstance(
-        cash, (int, float)
-    ) and math.isfinite(float(cash))
+    cash_finite = (
+        not isinstance(cash, bool)
+        and isinstance(cash, (int, float))
+        and math.isfinite(float(cash))
+    )
     cash_value = float(cash) if cash_finite else 0.0
 
     positions = sorted(
@@ -338,9 +373,7 @@ def build_operator_health_report(
         mark_age: float | None = None
 
         if engine.mark_price_provider is None:
-            issues.append(
-                f"no mark price provider configured for {position.symbol}"
-            )
+            issues.append(f"no mark price provider configured for {position.symbol}")
             all_quotes_valid = False
         else:
             quote = engine.mark_price_provider.get_mark_quote(
@@ -433,8 +466,7 @@ def build_operator_health_report(
         current_drawdown_pct = (
             max(
                 0.0,
-                (risk_state.equity_peak - portfolio_equity)
-                / risk_state.equity_peak,
+                (risk_state.equity_peak - portfolio_equity) / risk_state.equity_peak,
             )
             * 100.0
         )
@@ -453,9 +485,7 @@ def build_operator_health_report(
     executing = load_pending_intents(status="EXECUTING")
 
     if len(executing) > 0:
-        issues.append(
-            f"{len(executing)} EXECUTING intent(s) require reconciliation"
-        )
+        issues.append(f"{len(executing)} EXECUTING intent(s) require reconciliation")
 
     # ---- journal performance ------------------------------------------
     performance = None
@@ -486,3 +516,112 @@ def build_operator_health_report(
         executing_intents_count=len(executing),
         performance=performance,
     )
+
+
+# ---------------------------------------------------------------------------
+# Read-only operator CLI (Phase 4 P2)
+# ---------------------------------------------------------------------------
+
+
+def build_cli_parser() -> argparse.ArgumentParser:
+    """
+    Build the argument parser for the read-only operator reporting CLI.
+    """
+    parser = argparse.ArgumentParser(
+        prog="python -m app.trading.reporting",
+        description=(
+            "Read-only operator health report for the paper-trading "
+            "stack. Never executes orders or mutates trading state."
+        ),
+    )
+
+    parser.add_argument(
+        "--initial-cash",
+        type=float,
+        default=10000.0,
+        help="Initial cash used to build the diagnostic engine (default: 10000.0).",
+    )
+    parser.add_argument(
+        "--fee-rate",
+        type=float,
+        default=0.001,
+        help="Broker fee rate for the diagnostic engine (default: 0.001).",
+    )
+    parser.add_argument(
+        "--timeframe",
+        type=str,
+        default="1m",
+        help="Candle timeframe for the mark-price provider (default: 1m).",
+    )
+    parser.add_argument(
+        "--no-journal",
+        action="store_true",
+        help="Skip journal-derived performance aggregates.",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Print the report as strict JSON instead of a text summary.",
+    )
+    parser.add_argument(
+        "--strict-exit",
+        action="store_true",
+        help=(
+            "Exit with code 2 when the report is unhealthy "
+            "(exit 0 otherwise)."
+        ),
+    )
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """
+    Read-only operator CLI entrypoint. Returns a process exit code.
+    """
+    parser = build_cli_parser()
+    args = parser.parse_args(argv)
+
+    if isinstance(args.initial_cash, bool) or not math.isfinite(args.initial_cash):
+        raise ValueError("--initial-cash must be a finite number")
+
+    if args.initial_cash <= 0:
+        raise ValueError("--initial-cash must be greater than zero")
+
+    if isinstance(args.fee_rate, bool) or not math.isfinite(args.fee_rate):
+        raise ValueError("--fee-rate must be a finite number")
+
+    if args.fee_rate < 0:
+        raise ValueError("--fee-rate must be non-negative")
+
+    # Idempotent initializers only (CREATE TABLE IF NOT EXISTS) so the
+    # CLI works cleanly on a fresh database. No existing rows are touched.
+    initialize_database()
+    initialize_candle_database()
+    initialize_position_database()
+    initialize_pending_intents_database()
+
+    engine = create_paper_trading_engine(
+        initial_cash=args.initial_cash,
+        fee_rate=args.fee_rate,
+        mark_price_provider=DatabaseMarkPriceProvider(timeframe=args.timeframe),
+    )
+
+    report = build_operator_health_report(
+        engine,
+        include_journal=not args.no_journal,
+    )
+
+    if args.json:
+        print(json.dumps(report.to_dict(), indent=2, allow_nan=False))
+    else:
+        print(report.format_summary())
+
+    if args.strict_exit and not report.healthy:
+        return 2
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
