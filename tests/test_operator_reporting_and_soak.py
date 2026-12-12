@@ -815,6 +815,83 @@ def test_cli_is_strictly_read_only(capsys, tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# Phase 4 P3: resilient CLI diagnostics + --max-concurrent-positions
+# ---------------------------------------------------------------------------
+
+
+def _persist_two_positions():
+    engine = make_engine()
+    open_position(engine, "BTCUSDT", "LONG", 100.0, trade_id="p3-btc")
+    open_position(engine, "ETHUSDT", "SHORT", 100.0, trade_id="p3-eth")
+
+
+def test_cli_handles_out_of_bounds_state_without_crashing(capsys):
+    _persist_two_positions()
+
+    # Default --max-concurrent-positions=1 conflicts with the 2 persisted
+    # positions: the CLI must fail closed with a report, not a traceback.
+    exit_code = reporting_main([])
+
+    captured = capsys.readouterr()
+
+    assert exit_code == 0
+    assert "UNHEALTHY" in captured.out
+    assert "engine state load failed" in captured.out
+
+    exit_code = reporting_main(["--json", "--strict-exit"])
+
+    captured = capsys.readouterr()
+
+    assert exit_code == 2
+    assert '"healthy": false' in captured.out
+    assert "engine state load failed" in captured.out
+
+    payload = json.loads(captured.out)
+
+    assert payload["healthy"] is False
+    assert payload["halted"] is True
+    assert payload["open_position_count"] == 0
+    assert payload["max_concurrent_positions"] == 1
+
+
+def test_cli_accepts_matching_max_concurrent_positions(capsys):
+    _persist_two_positions()
+
+    from app.database.models import save_candle
+
+    # Fresh candles so the database mark provider yields valid marks at
+    # the CLI's evaluation time (now): a candle opened 90s ago closed
+    # 30s ago, inside the default 1-minute maximum mark age.
+    stamp = datetime.now(timezone.utc) - timedelta(seconds=90)
+
+    for symbol in ("BTCUSDT", "ETHUSDT"):
+        save_candle(
+            Candle(
+                symbol=symbol,
+                timeframe="1m",
+                open=100.0,
+                high=100.0,
+                low=100.0,
+                close=100.0,
+                volume=1.0,
+                timestamp=stamp,
+            )
+        )
+
+    exit_code = reporting_main(["--max-concurrent-positions", "2"])
+
+    captured = capsys.readouterr()
+
+    assert exit_code == 0
+    assert "positions: 2/2" in captured.out
+
+
+def test_cli_rejects_invalid_max_concurrent_positions():
+    with pytest.raises(ValueError):
+        reporting_main(["--max-concurrent-positions", "0"])
+
+
+# ---------------------------------------------------------------------------
 # Phase 4 P2: orchestrator periodic operator health logging
 # ---------------------------------------------------------------------------
 

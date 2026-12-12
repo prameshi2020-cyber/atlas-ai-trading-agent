@@ -18,11 +18,13 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
 from app.analysis.analytics import AnalyticsEngine
+from app.risk.models import RiskConfig
 from app.trading.execution import ExecutionEngine, verify_holdings_consistency
 from app.trading.intent_manager import load_pending_intents
 from app.trading.journal import initialize_trade_journal
@@ -548,6 +550,15 @@ def build_cli_parser() -> argparse.ArgumentParser:
         help="Broker fee rate for the diagnostic engine (default: 0.001).",
     )
     parser.add_argument(
+        "--max-concurrent-positions",
+        type=int,
+        default=1,
+        help=(
+            "Maximum concurrent positions configured for the diagnostic "
+            "engine (default: 1)."
+        ),
+    )
+    parser.add_argument(
         "--timeframe",
         type=str,
         default="1m",
@@ -594,6 +605,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.fee_rate < 0:
         raise ValueError("--fee-rate must be non-negative")
 
+    if (
+        isinstance(args.max_concurrent_positions, bool)
+        or args.max_concurrent_positions < 1
+    ):
+        raise ValueError("--max-concurrent-positions must be at least 1")
+
     # Idempotent initializers only (CREATE TABLE IF NOT EXISTS) so the
     # CLI works cleanly on a fresh database. No existing rows are touched.
     initialize_database()
@@ -601,16 +618,55 @@ def main(argv: list[str] | None = None) -> int:
     initialize_position_database()
     initialize_pending_intents_database()
 
-    engine = create_paper_trading_engine(
-        initial_cash=args.initial_cash,
-        fee_rate=args.fee_rate,
-        mark_price_provider=DatabaseMarkPriceProvider(timeframe=args.timeframe),
-    )
+    try:
+        engine = create_paper_trading_engine(
+            initial_cash=args.initial_cash,
+            fee_rate=args.fee_rate,
+            risk_config=RiskConfig(
+                max_concurrent_positions=args.max_concurrent_positions
+            ),
+            mark_price_provider=DatabaseMarkPriceProvider(
+                timeframe=args.timeframe
+            ),
+        )
 
-    report = build_operator_health_report(
-        engine,
-        include_journal=not args.no_journal,
-    )
+        report = build_operator_health_report(
+            engine,
+            include_journal=not args.no_journal,
+        )
+    except (ValueError, sqlite3.DatabaseError) as exc:
+        # Fail closed instead of crashing: corrupt persisted state or a
+        # config mismatch must still produce a diagnostic report.
+        performance = None
+
+        if not args.no_journal:
+            try:
+                performance = AnalyticsEngine().build_report()
+            except (ValueError, sqlite3.DatabaseError):
+                performance = None
+
+        report = OperatorHealthReport(
+            timestamp=datetime.now(timezone.utc),
+            healthy=False,
+            issues=[f"engine state load failed: {exc}"],
+            cash=0.0,
+            spendable_cash=None,
+            portfolio_equity=None,
+            unrealized_pnl=None,
+            equity_peak=0.0,
+            current_drawdown_pct=None,
+            day_start_equity=0.0,
+            realized_daily_pnl=0.0,
+            daily_pnl_pct=0.0,
+            halted=True,
+            halt_reason=f"state load error: {exc}",
+            open_position_count=0,
+            max_concurrent_positions=args.max_concurrent_positions,
+            positions=[],
+            pending_intents_count=0,
+            executing_intents_count=0,
+            performance=performance,
+        )
 
     if args.json:
         print(json.dumps(report.to_dict(), indent=2, allow_nan=False))
