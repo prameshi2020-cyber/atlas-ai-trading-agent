@@ -9,6 +9,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+from app.analysis.history_loader import load_ohlcv_file
 from app.analysis.multi_asset_history import AssetInstrumentSpec, build_multi_asset_bundle
 from app.analysis.research_briefing import build_unified_research_briefing
 from app.news.analyzer import NewsItem
@@ -194,3 +195,81 @@ def test_research_briefing_fails_closed_on_invalid_inputs() -> None:
             generated_at=eval_time,
             max_news_age=timedelta(minutes=-5),
         )
+
+
+def test_research_briefing_cli_rejects_database_output(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The CLI must fail closed (SystemExit via argparse or ValueError) on DB paths."""
+    from app.analysis.research_briefing import main as cli_main
+
+    csv_path = tmp_path / "btc.csv"
+    csv_path.write_text(
+        "timestamp,open,high,low,close,volume\n"
+        + "\n".join(
+            f"{(BASE_TS + timedelta(hours=i)).isoformat()},{100.0 + i},{101.0 + i},{99.0 + i},{100.5 + i},{500.0}"
+            for i in range(140)
+        ),
+        encoding="utf-8",
+    )
+    asset_arg = f"BTCUSDT:CRYPTO:1h:{csv_path}"
+
+    # Writing the briefing output into any database file is forbidden.
+    db_out = tmp_path / "out.sqlite"
+    with pytest.raises((ValueError, SystemExit)):
+        cli_main(
+            [
+                "--asset", asset_arg,
+                "--format", "json",
+                "--output", str(db_out),
+            ]
+        )
+    assert not db_out.exists()
+
+
+def test_research_briefing_cli_end_to_end_json_and_markdown(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Full CLI run: local CSV -> bundle -> briefing -> markdown/json output."""
+    from app.analysis.research_briefing import main as cli_main
+
+    csv_path = tmp_path / "btc_hourly.csv"
+    csv_path.write_text(
+        "timestamp,open,high,low,close,volume\n"
+        + "\n".join(
+            f"{(BASE_TS + timedelta(hours=i)).isoformat()},{70000.0 + i},{70100.0 + i},{69900.0 + i},{70050.0 + i},{800.0}"
+            for i in range(140)
+        ),
+        encoding="utf-8",
+    )
+
+    # Sanity: the loader validates the file before the CLI touches it.
+    assert len(load_ohlcv_file(csv_path)) == 140
+
+    argv = [
+        "--asset", f"BTCUSDT:CRYPTO:1h:{csv_path}",
+        "--headline", "Bitcoin ETF inflows surge on strong institutional adoption",
+        "--headline", "Bitcoin accumulation steady as funding stays calm",
+        "--news-source", "research_desk",
+        "--format", "markdown",
+    ]
+    assert cli_main(argv) == 0
+    md = capsys.readouterr().out
+    assert "ATLAS Unified Multi-Asset & Macro Research Briefing" in md
+    assert "BTCUSDT" in md
+    assert "CRYPTO" in md
+
+    out_json = tmp_path / "briefing.json"
+    argv_json = [
+        "--asset", f"BTCUSDT:CRYPTO:1h:{csv_path}",
+        "--headline", "Bitcoin ETF inflows surge",
+        "--format", "json",
+        "--output", str(out_json),
+    ]
+    assert cli_main(argv_json) == 0
+    capsys.readouterr()  # discard stdout
+
+    assert out_json.exists()
+    parsed = json.loads(json.dumps(json.loads(out_json.read_text(encoding="utf-8")), allow_nan=False))
+    assert parsed["advisory_only"] is True
+    assert parsed["news_filtering"]["included_news_count"] == 1
+    summaries = {row["asset_class"]: row for row in parsed["asset_class_summaries"]}
+    assert "CRYPTO" in summaries

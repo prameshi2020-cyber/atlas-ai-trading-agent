@@ -15,13 +15,22 @@ Architecture guarantees:
 
 from __future__ import annotations
 
+import argparse
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import json
 import math
+from pathlib import Path
+import sys
 from typing import Any
 
+from app.analysis.history_loader import (
+    FORBIDDEN_DB_SUFFIXES,
+    _parse_cli_asset_arg,
+    load_multi_asset_bundle_from_files,
+)
 from app.analysis.multi_asset_history import VALID_ASSET_CLASSES, MultiAssetHistoryBundle
 from app.analysis.multi_asset_report import (
     MultiAssetAssetRow,
@@ -410,3 +419,96 @@ def build_unified_research_briefing(
         excluded_future_news_count=excluded_future,
         excluded_stale_news_count=excluded_stale,
     )
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Read-only advisory CLI: build a unified research briefing from local files."""
+    parser = argparse.ArgumentParser(
+        prog="python -m app.analysis.research_briefing",
+        description="ATLAS read-only unified multi-asset & macro research briefing CLI.",
+    )
+    parser.add_argument(
+        "--asset",
+        action="append",
+        required=True,
+        help="Instrument spec as SYMBOL:ASSET_CLASS:TIMEFRAME:PATH1[,PATH2...] "
+        "(ASSET_CLASS in CRYPTO, FX, GOLD, STOCKS). Repeatable.",
+    )
+    parser.add_argument(
+        "--resample-to",
+        default=None,
+        help="Optional target timeframe (e.g. 5m, 15m, 1h).",
+    )
+    parser.add_argument(
+        "--sort-timestamps",
+        action="store_true",
+        help="Sort rows by timestamp ascending before stitching.",
+    )
+    parser.add_argument(
+        "--headline",
+        action="append",
+        default=[],
+        help="Advisory news headline to include in the macro briefing (repeatable).",
+    )
+    parser.add_argument(
+        "--news-source",
+        default="manual",
+        help="Source label attached to --headline items (default: manual).",
+    )
+    parser.add_argument(
+        "--format",
+        choices=("markdown", "json"),
+        default="markdown",
+        help="Output format (default: markdown).",
+    )
+    parser.add_argument(
+        "--output",
+        default=None,
+        help="Optional output file path (.md or .json); refuses database paths.",
+    )
+
+    args = parser.parse_args(list(argv) if argv is not None else None)
+
+    now = datetime.now(timezone.utc)
+    bundles: list[MultiAssetHistoryBundle] = []
+    for raw_spec in args.asset:
+        spec, paths = _parse_cli_asset_arg(raw_spec)
+        bundles.append(
+            load_multi_asset_bundle_from_files(
+                spec=spec,
+                file_paths=paths,
+                resample_to=args.resample_to,
+                sort_timestamps=args.sort_timestamps,
+            )
+        )
+
+    news_items = [
+        NewsItem(title=h, source=args.news_source, published_at=now)
+        for h in args.headline
+    ]
+
+    briefing = build_unified_research_briefing(
+        bundles=bundles,
+        news_items=news_items,
+        generated_at=now,
+    )
+
+    rendered = (
+        json.dumps(briefing.to_dict(), indent=2, allow_nan=False)
+        if args.format == "json"
+        else briefing.format_markdown()
+    )
+
+    if args.output:
+        out_path = Path(args.output)
+        if out_path.suffix.lower() in FORBIDDEN_DB_SUFFIXES:
+            raise ValueError(f"refusing to write briefing into database path: {out_path}")
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(rendered + "\n", encoding="utf-8")
+
+    print(rendered)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
