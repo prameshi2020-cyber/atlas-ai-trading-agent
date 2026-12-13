@@ -230,3 +230,65 @@ def test_portfolio_correlation_fails_closed_on_invalid_inputs() -> None:
 
     with pytest.raises(ValueError, match="timezone-aware"):
         analyze_portfolio_correlation([b1, b1], generated_at=datetime(2026, 11, 1, 0, 0))
+
+def _write_csv(path: Path, count: int, base_price: float, returns: list[float]) -> Path:
+    df = _build_correlated_frame(count=count, base_price=base_price, returns=returns)
+    df.to_csv(path, index=False)
+    return path
+
+
+def test_portfolio_correlation_cli_end_to_end_markdown_and_json(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """CLI over two local CSV files renders Markdown and strict JSON output."""
+    from app.analysis.portfolio_correlation import main as cli_main
+
+    common_returns = [0.001 if i % 3 else -0.0008 for i in range(119)]
+    csv_a = _write_csv(tmp_path / "btc.csv", 120, 60000.0, common_returns)
+    csv_b = _write_csv(tmp_path / "xau.csv", 120, 2400.0, common_returns)
+
+    base_argv = [
+        "--asset", f"BTCUSDT:CRYPTO:1h:{csv_a}",
+        "--asset", f"XAUUSD:GOLD:1h:{csv_b}",
+        "--min-aligned-bars", "50",
+    ]
+
+    assert cli_main(base_argv + ["--format", "markdown"]) == 0
+    md = capsys.readouterr().out
+    assert "ATLAS Cross-Asset Correlation & Drawdown Overlap Report" in md
+    assert "BTCUSDT" in md and "XAUUSD" in md
+
+    out_json = tmp_path / "corr.json"
+    assert cli_main(base_argv + ["--format", "json", "--output", str(out_json)]) == 0
+    capsys.readouterr()
+
+    parsed = json.loads(json.dumps(json.loads(out_json.read_text(encoding="utf-8")), allow_nan=False))
+    assert parsed["summary"]["asset_count"] == 2
+    assert parsed["summary"]["pair_count"] == 1
+    assert parsed["parameters"]["drawdown_threshold_pct"] == 2.0
+    assert parsed["parameters"]["high_vol_quantile"] == 0.75
+
+
+def test_portfolio_correlation_cli_fails_closed_on_insufficient_assets_and_db_output(
+    tmp_path: Path,
+) -> None:
+    """CLI refuses <2 assets and refuses DB-path outputs."""
+    from app.analysis.portfolio_correlation import main as cli_main
+
+    csv_a = _write_csv(tmp_path / "btc.csv", 120, 60000.0, [0.001] * 119)
+    csv_b = _write_csv(tmp_path / "xau.csv", 120, 2400.0, [0.001] * 119)
+
+    with pytest.raises((ValueError, SystemExit)):
+        cli_main(["--asset", f"BTCUSDT:CRYPTO:1h:{csv_a}", "--format", "json"])
+
+    db_out = tmp_path / "report.db"
+    with pytest.raises((ValueError, SystemExit)):
+        cli_main(
+            [
+                "--asset", f"BTCUSDT:CRYPTO:1h:{csv_a}",
+                "--asset", f"XAUUSD:GOLD:1h:{csv_b}",
+                "--format", "json",
+                "--output", str(db_out),
+            ]
+        )
+    assert not db_out.exists()

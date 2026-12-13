@@ -17,12 +17,21 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import argparse
+import json
 import math
+from pathlib import Path
+import sys
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
+from app.analysis.history_loader import (
+    FORBIDDEN_DB_SUFFIXES,
+    _parse_cli_asset_arg,
+    load_multi_asset_bundle_from_files,
+)
 from app.analysis.multi_asset_history import MultiAssetHistoryBundle
 
 
@@ -434,3 +443,101 @@ def analyze_portfolio_correlation(
         lowest_correlation_pair=lowest_corr_pair,
         highest_drawdown_overlap_pair=highest_dd_pair,
     )
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Read-only advisory CLI: cross-asset correlation & drawdown overlap report."""
+    parser = argparse.ArgumentParser(
+        prog="python -m app.analysis.portfolio_correlation",
+        description="ATLAS read-only cross-asset correlation & drawdown overlap CLI.",
+    )
+    parser.add_argument(
+        "--asset",
+        action="append",
+        required=True,
+        help="Instrument spec as SYMBOL:ASSET_CLASS:TIMEFRAME:PATH1[,PATH2...] "
+        "(ASSET_CLASS in CRYPTO, FX, GOLD, STOCKS). Repeatable; minimum 2 assets.",
+    )
+    parser.add_argument(
+        "--resample-to",
+        default=None,
+        help="Optional target timeframe (e.g. 5m, 15m, 1h).",
+    )
+    parser.add_argument(
+        "--sort-timestamps",
+        action="store_true",
+        help="Sort rows by timestamp ascending before stitching.",
+    )
+    parser.add_argument(
+        "--min-aligned-bars",
+        type=int,
+        default=30,
+        help="Minimum overlapping return bars required per pair (default: 30).",
+    )
+    parser.add_argument(
+        "--drawdown-threshold-pct",
+        type=float,
+        default=2.0,
+        help="Drawdown threshold in percent for overlap stats (default: 2.0).",
+    )
+    parser.add_argument(
+        "--high-vol-quantile",
+        type=float,
+        default=0.75,
+        help="Quantile for the high-volatility stress correlation (default: 0.75).",
+    )
+    parser.add_argument(
+        "--format",
+        choices=("markdown", "json"),
+        default="markdown",
+        help="Output format (default: markdown).",
+    )
+    parser.add_argument(
+        "--output",
+        default=None,
+        help="Optional output file path (.md or .json); refuses database paths.",
+    )
+
+    args = parser.parse_args(list(argv) if argv is not None else None)
+
+    if len(args.asset) < 2:
+        raise ValueError("at least 2 --asset specifications are required for correlation analysis")
+
+    bundles = []
+    for raw_spec in args.asset:
+        spec, paths = _parse_cli_asset_arg(raw_spec)
+        bundles.append(
+            load_multi_asset_bundle_from_files(
+                spec=spec,
+                file_paths=paths,
+                resample_to=args.resample_to,
+                sort_timestamps=args.sort_timestamps,
+            )
+        )
+
+    report = analyze_portfolio_correlation(
+        bundles,
+        min_aligned_bars=args.min_aligned_bars,
+        drawdown_threshold_pct=args.drawdown_threshold_pct,
+        high_vol_quantile=args.high_vol_quantile,
+    )
+
+    rendered = (
+        json.dumps(report.to_dict(), indent=2, allow_nan=False)
+        if args.format == "json"
+        else report.format_markdown_report()
+    )
+
+    if args.output:
+        out_path = Path(args.output)
+        if out_path.suffix.lower() in FORBIDDEN_DB_SUFFIXES:
+            raise ValueError(f"refusing to write report into database path: {out_path}")
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(rendered + "\n", encoding="utf-8")
+
+    print(rendered)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
