@@ -1,0 +1,412 @@
+"""
+Unified multi-asset technical, correlation, and macro-news advisory briefing for ATLAS.
+
+Architecture guarantees:
+- Strictly advisory and read-only: NEVER imports ``app.trading``, ``app.risk``,
+  or ``app.strategy``, NEVER accesses ``data/atlas.db``, and NEVER executes
+  orders or modifies strategy/risk parameters.
+- Causal & fail-closed: excludes any news headline published after
+  ``generated_at`` (preventing future lookahead leakage), optionally filters
+  stale news beyond ``max_news_age``, and validates all inputs before computing
+  cross-signal summaries.
+- Strict JSON serialization (``allow_nan=False`` compatible) and Markdown
+  rendering across CRYPTO, GOLD, FX, and STOCKS.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+import math
+from typing import Any
+
+from app.analysis.multi_asset_history import VALID_ASSET_CLASSES, MultiAssetHistoryBundle
+from app.analysis.multi_asset_report import (
+    MultiAssetAssetRow,
+    MultiAssetComparisonReport,
+    build_multi_asset_report,
+)
+from app.analysis.portfolio_correlation import (
+    PortfolioCorrelationReport,
+    analyze_portfolio_correlation,
+)
+from app.news.analyzer import (
+    MarketNewsBriefing,
+    NewsItem,
+    NewsSignalAssessment,
+    build_news_briefing,
+)
+
+_RISK_RANK: dict[str, int] = {
+    "NO_NEWS": 0,
+    "LOW": 1,
+    "ELEVATED": 2,
+    "HIGH": 3,
+}
+
+
+def _mean_finite(values: Sequence[float | None]) -> float | None:
+    clean = [float(v) for v in values if v is not None and math.isfinite(float(v))]
+    if not clean:
+        return None
+    return sum(clean) / len(clean)
+
+
+def _derive_advisory_stance(
+    *,
+    has_valid_technicals: bool,
+    dominant_regime: str,
+    news_sentiment: str,
+    news_risk_level: str,
+) -> str:
+    if not has_valid_technicals:
+        return "DATA_UNAVAILABLE"
+    if news_risk_level == "HIGH" or dominant_regime == "HIGH_VOLATILITY":
+        return "DEFENSIVE_HIGH_RISK"
+    if dominant_regime == "TRENDING_UP" and news_sentiment == "BULLISH":
+        return "ALIGNED_BULLISH"
+    if dominant_regime == "TRENDING_DOWN" and news_sentiment == "BEARISH":
+        return "ALIGNED_BEARISH"
+    if (dominant_regime == "TRENDING_UP" and news_sentiment == "BEARISH") or (
+        dominant_regime == "TRENDING_DOWN" and news_sentiment == "BULLISH"
+    ):
+        return "DIVERGENT_CAUTION"
+    return "NEUTRAL_OBSERVE"
+
+
+@dataclass(frozen=True, slots=True)
+class AssetClassBriefingRow:
+    """Cross-signal synthesis row for one asset class (CRYPTO, GOLD, FX, STOCKS)."""
+
+    asset_class: str
+    tracked_symbols: tuple[str, ...]
+    quality_passed_symbols: tuple[str, ...]
+    dominant_regime: str
+    average_atr_pct: float | None
+    average_volatility_pct: float | None
+    news_item_count: int
+    news_sentiment: str
+    news_average_score: float | None
+    news_risk_level: str
+    advisory_stance: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "asset_class": self.asset_class,
+            "tracked_symbols": list(self.tracked_symbols),
+            "quality_passed_symbols": list(self.quality_passed_symbols),
+            "dominant_regime": self.dominant_regime,
+            "average_atr_pct": (
+                round(self.average_atr_pct, 4) if self.average_atr_pct is not None else None
+            ),
+            "average_volatility_pct": (
+                round(self.average_volatility_pct, 4)
+                if self.average_volatility_pct is not None
+                else None
+            ),
+            "news_item_count": self.news_item_count,
+            "news_sentiment": self.news_sentiment,
+            "news_average_score": (
+                round(self.news_average_score, 4)
+                if self.news_average_score is not None
+                else None
+            ),
+            "news_risk_level": self.news_risk_level,
+            "advisory_stance": self.advisory_stance,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class UnifiedResearchBriefing:
+    """Deterministic unified technical, correlation, and macro-news research briefing."""
+
+    generated_at: datetime
+    portfolio_risk_posture: str
+    asset_class_summaries: tuple[AssetClassBriefingRow, ...]
+    market_report: MultiAssetComparisonReport
+    correlation_report: PortfolioCorrelationReport | None
+    news_briefing: MarketNewsBriefing
+    excluded_future_news_count: int
+    excluded_stale_news_count: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "advisory_only": True,
+            "generated_at": self.generated_at.isoformat(),
+            "portfolio_risk_posture": self.portfolio_risk_posture,
+            "news_filtering": {
+                "included_news_count": self.news_briefing.total_items,
+                "excluded_future_news_count": self.excluded_future_news_count,
+                "excluded_stale_news_count": self.excluded_stale_news_count,
+            },
+            "asset_class_summaries": [row.to_dict() for row in self.asset_class_summaries],
+            "market_report": self.market_report.to_dict(),
+            "correlation_report": (
+                self.correlation_report.to_dict() if self.correlation_report is not None else None
+            ),
+            "news_briefing": self.news_briefing.to_dict(),
+        }
+
+    def format_markdown(self) -> str:
+        lines = [
+            "# ATLAS Unified Multi-Asset & Macro Research Briefing",
+            f"Generated at: `{self.generated_at.isoformat()}` | "
+            f"Portfolio Posture: **{self.portfolio_risk_posture}** | "
+            f"Macro News Sentiment: **{self.news_briefing.overall_sentiment}** "
+            f"({self.news_briefing.average_score:+.2f}) | "
+            f"Macro Risk: **{self.news_briefing.overall_risk_level}**",
+            f"News Items Evaluated: **{self.news_briefing.total_items}** "
+            f"(filtered future: {self.excluded_future_news_count}, "
+            f"filtered stale: {self.excluded_stale_news_count})",
+            "",
+            "## 1. Cross-Asset Technical & Macro Alignment",
+            "| Asset Class | Symbols | Valid | Dominant Regime | Avg ATR % | Avg Vol % | News | News Sentiment | News Risk | Advisory Stance |",
+            "| :--- | :--- | :---: | :--- | ---: | ---: | ---: | :--- | :---: | :--- |",
+        ]
+        for row in self.asset_class_summaries:
+            syms = ", ".join(f"`{s}`" for s in row.tracked_symbols) if row.tracked_symbols else "none"
+            valid_ratio = f"{len(row.quality_passed_symbols)}/{len(row.tracked_symbols)}"
+            atr_str = f"{row.average_atr_pct:.2f}" if row.average_atr_pct is not None else "n/a"
+            vol_str = (
+                f"{row.average_volatility_pct:.2f}" if row.average_volatility_pct is not None else "n/a"
+            )
+            sent_str = (
+                f"{row.news_sentiment} ({row.news_average_score:+.2f})"
+                if row.news_average_score is not None
+                else row.news_sentiment
+            )
+            lines.append(
+                f"| {row.asset_class} | {syms} | {valid_ratio} | {row.dominant_regime} | "
+                f"{atr_str} | {vol_str} | {row.news_item_count} | {sent_str} | "
+                f"{row.news_risk_level} | **{row.advisory_stance}** |"
+            )
+
+        lines.extend(["", "## 2. Individual Instrument Regime & Volatility", ""])
+        lines.append(self.market_report.format_markdown_table())
+
+        if self.correlation_report is not None:
+            lines.extend(["", "## 3. Portfolio Correlation & Drawdown Overlap", ""])
+            lines.append(self.correlation_report.format_markdown_report())
+
+        lines.extend(["", "## 4. Macro News & Event Highlights", ""])
+        lines.append(self.news_briefing.format_summary())
+        lines.extend(
+            [
+                "",
+                "> **Advisory Notice:** This briefing is strictly analytical and read-only. "
+                "It does not issue orders or alter risk limits.",
+            ]
+        )
+        return "\n".join(lines)
+
+
+def _summarize_asset_classes(
+    *,
+    market_rows: Sequence[MultiAssetAssetRow],
+    assessments: Sequence[NewsSignalAssessment],
+) -> tuple[AssetClassBriefingRow, ...]:
+    ordered_classes: list[str] = list(VALID_ASSET_CLASSES)
+    for r in market_rows:
+        if r.asset_class not in ordered_classes:
+            ordered_classes.append(r.asset_class)
+    for a in assessments:
+        for ac in a.asset_classes:
+            if ac not in ordered_classes:
+                ordered_classes.append(ac)
+
+    rows: list[AssetClassBriefingRow] = []
+    for ac in ordered_classes:
+        class_market = [r for r in market_rows if r.asset_class == ac]
+        class_news = [a for a in assessments if ac in a.asset_classes]
+        if not class_market and not class_news:
+            continue
+
+        tracked = tuple(sorted(r.symbol for r in class_market))
+        valid_rows = [r for r in class_market if r.quality_passed and r.regime != "UNAVAILABLE"]
+        valid_syms = tuple(sorted(r.symbol for r in valid_rows))
+
+        if valid_rows:
+            regime_counts = Counter(r.regime for r in valid_rows)
+            # Deterministic tie-break: highest count first, then alphabetical
+            dominant_regime = sorted(
+                regime_counts.items(),
+                key=lambda item: (-item[1], item[0]),
+            )[0][0]
+        else:
+            dominant_regime = "UNAVAILABLE"
+
+        avg_atr = _mean_finite([r.atr_pct for r in valid_rows])
+        avg_vol = _mean_finite([r.volatility_pct for r in valid_rows])
+
+        news_count = len(class_news)
+        if news_count == 0:
+            news_sentiment = "NO_NEWS"
+            news_avg_score: float | None = None
+            news_risk = "NO_NEWS"
+        else:
+            news_avg_score = sum(a.score for a in class_news) / news_count
+            if news_avg_score >= 0.15:
+                news_sentiment = "BULLISH"
+            elif news_avg_score <= -0.15:
+                news_sentiment = "BEARISH"
+            else:
+                news_sentiment = "NEUTRAL"
+            news_risk = max(
+                (a.risk_level for a in class_news),
+                key=lambda lvl: _RISK_RANK.get(lvl, 0),
+            )
+
+        stance = _derive_advisory_stance(
+            has_valid_technicals=bool(valid_rows),
+            dominant_regime=dominant_regime,
+            news_sentiment=news_sentiment,
+            news_risk_level=news_risk,
+        )
+
+        rows.append(
+            AssetClassBriefingRow(
+                asset_class=ac,
+                tracked_symbols=tracked,
+                quality_passed_symbols=valid_syms,
+                dominant_regime=dominant_regime,
+                average_atr_pct=avg_atr,
+                average_volatility_pct=avg_vol,
+                news_item_count=news_count,
+                news_sentiment=news_sentiment,
+                news_average_score=news_avg_score,
+                news_risk_level=news_risk,
+                advisory_stance=stance,
+            )
+        )
+
+    return tuple(rows)
+
+
+def _derive_portfolio_posture(
+    *,
+    market_report: MultiAssetComparisonReport,
+    correlation_report: PortfolioCorrelationReport | None,
+    news_briefing: MarketNewsBriefing,
+) -> str:
+    has_high_vol_asset = any(
+        r.quality_passed and r.regime == "HIGH_VOLATILITY" for r in market_report.rows
+    )
+    has_severe_concentration = False
+    has_moderate_concentration = False
+
+    if correlation_report is not None:
+        for pair in correlation_report.pairs:
+            if pair.diversification_regime == "HIGH_CONCENTRATION":
+                has_moderate_concentration = True
+                if pair.drawdown_overlap_pct >= 50.0:
+                    has_severe_concentration = True
+
+    if (
+        news_briefing.overall_risk_level == "HIGH"
+        or has_high_vol_asset
+        or has_severe_concentration
+    ):
+        return "HIGH_ALERT"
+
+    if (
+        news_briefing.overall_risk_level == "ELEVATED"
+        or has_moderate_concentration
+        or market_report.quality_passed_count < market_report.total_assets
+    ):
+        return "ELEVATED_CAUTION"
+
+    return "NORMAL_MONITORING"
+
+
+def build_unified_research_briefing(
+    *,
+    bundles: Sequence[MultiAssetHistoryBundle],
+    news_items: Sequence[NewsItem] = (),
+    generated_at: datetime | None = None,
+    max_news_age: timedelta | None = None,
+    include_correlation: bool = True,
+    min_aligned_bars: int = 30,
+    drawdown_threshold_pct: float = 2.0,
+    high_vol_quantile: float = 0.75,
+) -> UnifiedResearchBriefing:
+    """
+    Build a deterministic, point-in-time advisory research briefing combining
+    multi-asset regime/volatility metrics, pairwise return correlation &
+    drawdown overlap, and macro news sentiment/risk scores.
+    """
+    if isinstance(bundles, (str, bytes)) or not isinstance(bundles, Sequence):
+        raise TypeError("bundles must be a sequence of MultiAssetHistoryBundle objects")
+    if not bundles:
+        raise ValueError("bundles cannot be empty")
+
+    if isinstance(news_items, (str, bytes)) or not isinstance(news_items, Sequence):
+        raise TypeError("news_items must be a sequence of NewsItem objects")
+
+    now = generated_at or datetime.now(timezone.utc)
+    if not isinstance(now, datetime) or now.utcoffset() is None:
+        raise ValueError("generated_at must be a timezone-aware datetime")
+
+    if max_news_age is not None:
+        if not isinstance(max_news_age, timedelta) or max_news_age < timedelta(0):
+            raise ValueError("max_news_age must be a non-negative timedelta")
+
+    seen_symbols: set[str] = set()
+    for idx, bundle in enumerate(bundles):
+        if not isinstance(bundle, MultiAssetHistoryBundle):
+            raise TypeError(f"bundles[{idx}] must be a MultiAssetHistoryBundle")
+        sym = bundle.spec.symbol.strip().upper()
+        if sym in seen_symbols:
+            raise ValueError(f"duplicate symbol {sym!r} in bundles")
+        seen_symbols.add(sym)
+
+    eligible_news: list[NewsItem] = []
+    excluded_future = 0
+    excluded_stale = 0
+
+    for idx, item in enumerate(news_items):
+        if not isinstance(item, NewsItem):
+            raise TypeError(f"news_items[{idx}] must be a NewsItem")
+        if item.published_at > now:
+            excluded_future += 1
+            continue
+        if max_news_age is not None and (now - item.published_at) > max_news_age:
+            excluded_stale += 1
+            continue
+        eligible_news.append(item)
+
+    market_report = build_multi_asset_report(bundles, generated_at=now)
+
+    correlation_report: PortfolioCorrelationReport | None = None
+    if include_correlation and len(bundles) >= 2:
+        correlation_report = analyze_portfolio_correlation(
+            bundles,
+            min_aligned_bars=min_aligned_bars,
+            drawdown_threshold_pct=drawdown_threshold_pct,
+            high_vol_quantile=high_vol_quantile,
+            generated_at=now,
+        )
+
+    news_briefing = build_news_briefing(eligible_news, generated_at=now)
+
+    class_summaries = _summarize_asset_classes(
+        market_rows=market_report.rows,
+        assessments=news_briefing.assessments,
+    )
+    posture = _derive_portfolio_posture(
+        market_report=market_report,
+        correlation_report=correlation_report,
+        news_briefing=news_briefing,
+    )
+
+    return UnifiedResearchBriefing(
+        generated_at=now,
+        portfolio_risk_posture=posture,
+        asset_class_summaries=class_summaries,
+        market_report=market_report,
+        correlation_report=correlation_report,
+        news_briefing=news_briefing,
+        excluded_future_news_count=excluded_future,
+        excluded_stale_news_count=excluded_stale,
+    )
