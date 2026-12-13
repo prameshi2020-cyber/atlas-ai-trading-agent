@@ -273,3 +273,135 @@ def test_research_briefing_cli_end_to_end_json_and_markdown(
     assert parsed["news_filtering"]["included_news_count"] == 1
     summaries = {row["asset_class"]: row for row in parsed["asset_class_summaries"]}
     assert "CRYPTO" in summaries
+
+
+def _write_news_fixtures(tmp_path: Path, eval_time: datetime) -> tuple[Path, Path]:
+    """Create one RSS .xml file and one .json news file with mixed publish times."""
+    # The CLI stamps its briefing clock with the real wall clock, so anchor
+    # relative offsets to datetime.now(timezone.utc) to stay deterministic.
+    eval_time = datetime.now(timezone.utc)
+    fresh_iso = (eval_time - timedelta(hours=2)).isoformat()
+    stale_iso = (eval_time - timedelta(hours=72)).isoformat()
+    future_iso = (eval_time + timedelta(hours=1)).isoformat()
+
+    rss_path = tmp_path / "macro_wire.xml"
+    rss_path.write_text(
+        """<?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0"><channel>
+          <item>
+            <title>Bullion demand rises as gold ETF sees steady inflows</title>
+            <pubDate>Fresh-2h marker</pubDate>
+          </item>
+        </channel></rss>""",
+        encoding="utf-8",
+    )
+    json_path = tmp_path / "desk_notes.json"
+    json_path.write_text(
+        json.dumps(
+            {
+                "items": [
+                    {
+                        "title": "Bitcoin adoption gains as institutional accumulation grows",
+                        "source": "desk",
+                        "published_at": fresh_iso,
+                        "summary": "net inflows observed across crypto funds",
+                    },
+                    {
+                        "title": "Old bitcoin rally from three days ago",
+                        "source": "archive",
+                        "published_at": stale_iso,
+                    },
+                    {
+                        "title": "Future headline leakage: major exchange hack and crash",
+                        "source": "leak",
+                        "published_at": future_iso,
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    return rss_path, json_path
+
+
+def test_cli_loads_xml_and_json_news_files_with_age_filtering(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """--news-file (.xml + .json) and --max-news-age-hours filter causally."""
+    from app.analysis.research_briefing import main as cli_main
+
+    count = 140
+    csv_path = tmp_path / "btc.csv"
+    csv_path.write_text(
+        "timestamp,open,high,low,close,volume\n"
+        + "\n".join(
+            f"{(BASE_TS + timedelta(hours=i)).isoformat()},{70000.0 + i},{70100.0 + i},{69900.0 + i},{70050.0 + i},{800.0}"
+            for i in range(count)
+        ),
+        encoding="utf-8",
+    )
+    rss_path, json_path = _write_news_fixtures(tmp_path, eval_time=BASE_TS)
+
+    out_json = tmp_path / "briefing_news.json"
+    argv = [
+        "--asset", f"BTCUSDT:CRYPTO:1h:{csv_path}",
+        "--news-file", str(rss_path),
+        "--news-file", str(json_path),
+        "--max-news-age-hours", "24.0",
+        "--format", "json",
+        "--output", str(out_json),
+    ]
+    assert cli_main(argv) == 0
+    capsys.readouterr()
+
+    parsed = json.loads(json.dumps(json.loads(out_json.read_text(encoding="utf-8")), allow_nan=False))
+    nf = parsed["news_filtering"]
+    # Future headline (leak, +1h) must be excluded and counted; stale headline
+    # (archive, -72h > 24h) must be excluded as stale.
+    assert nf["excluded_future_news_count"] == 1
+    assert nf["excluded_stale_news_count"] == 1
+    # Included: RSS gold item + fresh JSON bitcoin item.
+    assert nf["included_news_count"] == 2
+    titles = [a["title"] for a in parsed["news_briefing"]["assessments"]]
+    assert all("Future headline leakage" not in t for t in titles)
+    assert all("Old bitcoin rally" not in t for t in titles)
+    assert any("Bullion" in t for t in titles)
+    assert any("Bitcoin adoption" in t for t in titles)
+
+    # JSON monkeypatched clock is not used here; real now() means published_at
+    # of RSS items default to the run-time 'now' fallback in parse_rss_xml.
+    classes = {row["asset_class"] for row in parsed["asset_class_summaries"]}
+    assert "CRYPTO" in classes
+
+
+def test_cli_news_file_fails_closed_on_db_and_missing_files(tmp_path: Path) -> None:
+    """--news-file must refuse DB paths and missing files without partial output."""
+    from app.analysis.research_briefing import main as cli_main
+
+    csv_path = tmp_path / "btc.csv"
+    csv_path.write_text(
+        "timestamp,open,high,low,close,volume\n"
+        + "\n".join(
+            f"{(BASE_TS + timedelta(hours=i)).isoformat()},{70000.0 + i},{70100.0 + i},{69900.0 + i},{70050.0 + i},{800.0}"
+            for i in range(140)
+        ),
+        encoding="utf-8",
+    )
+    asset_arg = ["--asset", f"BTCUSDT:CRYPTO:1h:{csv_path}", "--format", "json"]
+
+    db_news = tmp_path / "atlas_news.db"
+    db_news.write_bytes(b"")
+    with pytest.raises((ValueError, SystemExit)):
+        cli_main(asset_arg + ["--news-file", str(db_news)])
+
+    missing_news = tmp_path / "no_such_news.json"
+    with pytest.raises((ValueError, FileNotFoundError, SystemExit)):
+        cli_main(asset_arg + ["--news-file", str(missing_news)])
+
+    # Also verify the helper directly for precise error types.
+    from app.analysis.research_briefing import _load_news_items_from_file
+
+    with pytest.raises(ValueError, match="database"):
+        _load_news_items_from_file(str(db_news), fallback_time=BASE_TS)
+    with pytest.raises(FileNotFoundError):
+        _load_news_items_from_file(str(missing_news), fallback_time=BASE_TS)

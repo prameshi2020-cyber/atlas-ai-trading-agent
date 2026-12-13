@@ -26,6 +26,8 @@ from pathlib import Path
 import sys
 from typing import Any
 
+import pandas as pd
+
 from app.analysis.history_loader import (
     FORBIDDEN_DB_SUFFIXES,
     _parse_cli_asset_arg,
@@ -46,6 +48,7 @@ from app.news.analyzer import (
     NewsItem,
     NewsSignalAssessment,
     build_news_briefing,
+    parse_rss_xml,
 )
 
 _RISK_RANK: dict[str, int] = {
@@ -421,6 +424,73 @@ def build_unified_research_briefing(
     )
 
 
+def _load_news_items_from_file(raw_path: str, *, fallback_time: datetime) -> list[NewsItem]:
+    """Load local .xml (RSS) or .json news records into NewsItem list, fail-closed."""
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        raise ValueError("news file path cannot be empty")
+    path = Path(raw_path.strip())
+    if path.suffix.lower() in FORBIDDEN_DB_SUFFIXES:
+        raise ValueError(f"refusing to read news from database file: {path}")
+    if not path.exists():
+        raise FileNotFoundError(f"news file not found: {path}")
+    if not path.is_file():
+        raise ValueError(f"news path is not a regular file: {path}")
+
+    suffix = path.suffix.lower()
+    if suffix == ".xml":
+        return list(
+            parse_rss_xml(
+                path.read_text(encoding="utf-8"),
+                source=path.stem,
+                fallback_time=fallback_time,
+            )
+        )
+    if suffix == ".json":
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"{path}: invalid JSON syntax ({exc})") from exc
+
+        records: Any = None
+        if isinstance(payload, list):
+            records = payload
+        elif isinstance(payload, dict) and isinstance(payload.get("items"), list):
+            records = payload["items"]
+        if records is None:
+            raise ValueError(
+                f"{path}: JSON news root must be a list of items or a dict containing 'items'"
+            )
+
+        items: list[NewsItem] = []
+        for idx, record in enumerate(records):
+            if not isinstance(record, dict):
+                raise ValueError(f"{path}: news item [{idx}] must be an object/dict")
+            title = str(record.get("title", "")).strip()
+            if not title:
+                raise ValueError(f"{path}: news item [{idx}] has an empty title")
+            source = str(record.get("source", path.stem)).strip() or path.stem
+            published_raw = record.get("published_at")
+            if published_raw is None:
+                published_at = fallback_time
+            else:
+                published_at = pd.Timestamp(published_raw).to_pydatetime()
+                if published_at.tzinfo is None:
+                    published_at = published_at.replace(tzinfo=timezone.utc)
+            items.append(
+                NewsItem(
+                    title=title,
+                    source=source,
+                    published_at=published_at,
+                    summary=str(record.get("summary", "")),
+                    url=str(record.get("url", "")),
+                )
+            )
+        return items
+    raise ValueError(
+        f"unsupported news file extension {suffix!r} for {path}; expected .xml or .json"
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Read-only advisory CLI: build a unified research briefing from local files."""
     parser = argparse.ArgumentParser(
@@ -456,6 +526,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Source label attached to --headline items (default: manual).",
     )
     parser.add_argument(
+        "--news-file",
+        action="append",
+        default=[],
+        help="Local news file to load (.xml RSS/Atom or .json list of items); "
+        "repeatable. Database extensions are refused.",
+    )
+    parser.add_argument(
+        "--max-news-age-hours",
+        type=float,
+        default=None,
+        help="Optional maximum age of news items in hours (positive float); "
+        "older headlines are excluded and counted.",
+    )
+    parser.add_argument(
         "--format",
         choices=("markdown", "json"),
         default="markdown",
@@ -468,6 +552,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
 
     args = parser.parse_args(list(argv) if argv is not None else None)
+
+    if (
+        args.max_news_age_hours is not None
+        and (
+            isinstance(args.max_news_age_hours, bool)
+            or not math.isfinite(args.max_news_age_hours)
+            or args.max_news_age_hours <= 0.0
+        )
+    ):
+        raise ValueError("--max-news-age-hours must be a finite positive number of hours")
 
     now = datetime.now(timezone.utc)
     bundles: list[MultiAssetHistoryBundle] = []
@@ -482,15 +576,22 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         )
 
-    news_items = [
+    news_items: list[NewsItem] = [
         NewsItem(title=h, source=args.news_source, published_at=now)
         for h in args.headline
     ]
+    for raw_news_path in args.news_file:
+        news_items.extend(_load_news_items_from_file(raw_news_path, fallback_time=now))
 
     briefing = build_unified_research_briefing(
         bundles=bundles,
         news_items=news_items,
         generated_at=now,
+        max_news_age=(
+            timedelta(hours=args.max_news_age_hours)
+            if args.max_news_age_hours is not None
+            else None
+        ),
     )
 
     rendered = (
