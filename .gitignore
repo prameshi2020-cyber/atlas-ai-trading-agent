@@ -41,3 +41,10 @@ Thumbs.db
 
 # Local data
 data/
+
+# Research outputs and temporary test directories
+/reports/
+/.pytest_p1_tmp/
+/.pytest_p1_verify/
+/.pytest_tmp2/
+/pytest-temp-portfolio-p2/
