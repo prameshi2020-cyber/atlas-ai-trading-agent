@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import List
@@ -12,6 +14,7 @@ from app.database.models import (
     initialize_pending_intents_database,
     save_intent,
     load_pending_intents as db_load_pending_intents,
+    update_intent_timestamps as db_update_intent_timestamps,
     transition_intent_status as db_transition_intent_status,
     delete_intent as db_delete_intent,
 )
@@ -49,6 +52,9 @@ class IntentTransitionConflict(RuntimeError):
 
 class IntentNotFound(LookupError):
     """No intent with the given id exists."""
+
+
+logger = logging.getLogger(__name__)
 
 
 class IntentDataError(ValueError):
@@ -167,32 +173,73 @@ def create_intent(
     )
 
 
+def _parse_or_migrate_utc(
+    value: str | None,
+    field: str,
+    intent_id: str,
+    migrated: dict[str, str],
+) -> datetime | None:
+    try:
+        return _parse_utc(value, field, intent_id)
+    except IntentDataError:
+        if value is None:
+            raise
+        parsed = datetime.fromisoformat(value)
+        if parsed.tzinfo is not None:
+            raise
+        aware = parsed.replace(tzinfo=timezone.utc)
+        logger.warning(
+            "Migrating naive persisted intent timestamp %s.%s=%r to UTC-aware %s",
+            intent_id,
+            field,
+            value,
+            aware.isoformat(),
+        )
+        migrated[field] = aware.isoformat()
+        return aware
+
+
 def _row_to_intent(row: dict) -> ExecutionIntent:
     intent_id = row["intent_id"]
+    migrated: dict[str, str] = {}
+
+    decision_ts = _parse_or_migrate_utc(
+        row["decision_timestamp"], "decision_timestamp", intent_id, migrated
+    )
+    source_ts = _parse_or_migrate_utc(
+        row["source_candle_timestamp"],
+        "source_candle_timestamp",
+        intent_id,
+        migrated,
+    )
+    executed_at = _parse_or_migrate_utc(
+        row["executed_at"], "executed_at", intent_id, migrated
+    )
+    executing_at = _parse_or_migrate_utc(
+        row.get("executing_at"), "executing_at", intent_id, migrated
+    )
+    updated_at = _parse_or_migrate_utc(
+        row.get("updated_at"), "updated_at", intent_id, migrated
+    )
+
+    if migrated:
+        db_update_intent_timestamps(intent_id, **migrated)
 
     return ExecutionIntent(
         intent_id=intent_id,
         symbol=row["symbol"],
         side=row["side"],
-        decision_timestamp=_parse_utc(
-            row["decision_timestamp"], "decision_timestamp", intent_id
-        ),
-        source_candle_timestamp=_parse_utc(
-            row["source_candle_timestamp"],
-            "source_candle_timestamp",
-            intent_id,
-        ),
+        decision_timestamp=decision_ts,
+        source_candle_timestamp=source_ts,
         status=row["status"],
         atr=row["atr"],
         created_at=datetime.fromisoformat(row["created_at"]),
-        executed_at=_parse_utc(row["executed_at"], "executed_at", intent_id),
+        executed_at=executed_at,
         trade_id=row["trade_id"],
         reason=row.get("reason"),
         closed_trade_id=row.get("closed_trade_id"),
-        executing_at=_parse_utc(
-            row.get("executing_at"), "executing_at", intent_id
-        ),
-        updated_at=_parse_utc(row.get("updated_at"), "updated_at", intent_id),
+        executing_at=executing_at,
+        updated_at=updated_at,
     )
 
 

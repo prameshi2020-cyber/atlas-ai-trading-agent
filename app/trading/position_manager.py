@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import math
 
 from datetime import datetime, timezone
@@ -9,7 +10,10 @@ from app.database.models import (
     delete_position,
     load_positions,
     save_position,
+    update_position_entry_time,
 )
+
+logger = logging.getLogger(__name__)
 from app.trading.models import Position, ExecutionResult
 
 class PositionManager:
@@ -44,10 +48,25 @@ class PositionManager:
                     f"{position.symbol}"
                 )
 
+        for position in positions:
+            if (
+                position.entry_time.tzinfo is None
+                or position.entry_time.utcoffset() is None
+            ):
+                aware = position.entry_time.replace(tzinfo=timezone.utc)
+                logger.warning(
+                    "Migrating naive persisted position entry_time for %s (%s) to UTC-aware %s",
+                    position.symbol,
+                    position.entry_time.isoformat(),
+                    aware.isoformat(),
+                )
+                position.entry_time = aware
+                update_position_entry_time(position.symbol, aware.isoformat())
+
         self._positions = {
             position.symbol: position
             for position in positions
-    }
+        }
 
     def get_position(self, symbol: str) -> Position | None:
         return self._positions.get(symbol)

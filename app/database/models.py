@@ -1003,3 +1003,65 @@ def delete_intent(intent_id: str) -> None:
 
     finally:
         connection.close()
+
+
+def update_position_entry_time(symbol: str, entry_time: str) -> None:
+    """
+    One-time startup migration helper: rewrite a legacy naive position
+    entry_time to a UTC-aware ISO timestamp.
+    """
+    connection = get_connection()
+    try:
+        connection.execute(
+            """
+            UPDATE positions
+            SET entry_time = ?
+            WHERE symbol = ?
+            """,
+            (entry_time, symbol),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def update_intent_timestamps(
+    intent_id: str,
+    *,
+    decision_timestamp: str | None = None,
+    source_candle_timestamp: str | None = None,
+    executed_at: str | None = None,
+    executing_at: str | None = None,
+    updated_at: str | None = None,
+) -> None:
+    """
+    One-time startup migration helper: rewrite legacy naive timestamps on a
+    persisted intent row to UTC-aware ISO strings.
+    """
+    updates: list[str] = []
+    params: list[str] = []
+
+    for col, val in (
+        ("decision_timestamp", decision_timestamp),
+        ("source_candle_timestamp", source_candle_timestamp),
+        ("executed_at", executed_at),
+        ("executing_at", executing_at),
+        ("updated_at", updated_at),
+    ):
+        if val is not None:
+            updates.append(f"{col} = ?")
+            params.append(val)
+
+    if not updates:
+        return
+
+    params.append(intent_id)
+    connection = get_connection()
+    try:
+        connection.execute(
+            f"UPDATE pending_intents SET {', '.join(updates)} WHERE intent_id = ?",
+            tuple(params),
+        )
+        connection.commit()
+    finally:
+        connection.close()
