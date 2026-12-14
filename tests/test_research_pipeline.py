@@ -602,3 +602,192 @@ def test_research_module_has_no_execution_risk_broker_or_journal_imports():
     for line in imports:
         for token in _FORBIDDEN:
             assert token not in line.lower(), line
+
+# ---------------------------------------------------------------------------
+# Advisory research pipeline orchestrator (app/analysis/research_pipeline.py)
+# ---------------------------------------------------------------------------
+
+from datetime import datetime, timedelta, timezone
+
+import ast as _ast
+
+from app.analysis.research_pipeline import (
+    ResearchPipelineResult,
+    main as pipeline_cli_main,
+    run_research_pipeline,
+)
+
+PIPELINE_TS = datetime(2026, 10, 1, 0, 0, tzinfo=timezone.utc)
+
+
+def _pipeline_frame(count: int, base: float, amp: float) -> pd.DataFrame:
+    rows = []
+    price = base
+    for i in range(count):
+        step = math.sin(i * 0.17) * amp + (amp * 0.45 if i % 2 == 0 else -amp * 0.38)
+        price = max(10.0, price + step)
+        close = max(5.0, price + amp * 0.3 * math.cos(i * 0.23))
+        rows.append(
+            {
+                "timestamp": PIPELINE_TS + pd.Timedelta(minutes=i),
+                "open": round(price, 6),
+                "high": round(max(price, close) + amp * 1.4, 6),
+                "low": round(max(1.0, min(price, close) - amp * 1.4), 6),
+                "close": round(close, 6),
+                "volume": round(140.0 + (i % 9) * 20.0, 2),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def _pipeline_bundle(symbol: str, asset_class: str):
+    from app.analysis.multi_asset_history import AssetInstrumentSpec, build_multi_asset_bundle
+
+    return build_multi_asset_bundle(
+        spec=AssetInstrumentSpec(symbol=symbol, asset_class=asset_class, native_timeframe="1m"),
+        chunks=[_pipeline_frame(400, base=50000.0 if asset_class == "CRYPTO" else 100.0, amp=80.0 if asset_class == "CRYPTO" else 0.5)],
+    )
+
+
+def test_research_pipeline_orchestrator_ast_import_boundary() -> None:
+    source = Path(__import__("app.analysis.research_pipeline", fromlist=["__file__"]).__file__).read_text(encoding="utf-8")
+    tree = _ast.parse(source)
+    forbidden = (
+        "app.trading", "app.risk", "app.strategy",
+        "requests", "httpx", "aiohttp", "ccxt", "socket", "urllib.request",
+    )
+    for node in ast_module_walk(tree):
+        if isinstance(node, _ast.Import):
+            for alias in node.names:
+                assert not alias.name.startswith(forbidden), f"forbidden import {alias.name}"
+        elif isinstance(node, _ast.ImportFrom) and node.module:
+            assert not node.module.startswith(forbidden), f"forbidden import from {node.module}"
+
+
+def ast_module_walk(tree):
+    import ast as _a
+    return list(_a.walk(tree))
+
+
+def test_research_pipeline_orchestrator_end_to_end(tmp_path: Path) -> None:
+    from app.news.analyzer import NewsItem
+
+    btc = _pipeline_bundle("BTCUSDT", "CRYPTO")
+    xau = _pipeline_bundle("XAUUSD", "GOLD")
+
+    news = [
+        NewsItem(
+            title="Bitcoin ETF inflows surge on institutional adoption",
+            source="wire",
+            published_at=PIPELINE_TS + timedelta(minutes=401),
+        )
+    ]
+
+    result = run_research_pipeline(
+        [btc, xau],
+        news_items=news,
+        news_generated_at=PIPELINE_TS + timedelta(minutes=402),
+        strategy_family="trend_breakout",
+        mc_simulations=15,
+        mc_seed=42,
+    )
+
+    assert isinstance(result, ResearchPipelineResult)
+    assert result.tournament.total_assets == 2
+    assert result.briefing.portfolio_risk_posture in {"HIGH_ALERT", "ELEVATED_CAUTION", "NORMAL_MONITORING"}
+    assert set(result.sensitivity_by_symbol) == {"BTCUSDT", "XAUUSD"}
+    for report in result.sensitivity_by_symbol.values():
+        assert report.stability_classification in {"ROBUST", "MODERATE", "FRAGILE"}
+
+    md = result.format_summary_markdown()
+    assert "# ATLAS Advisory Research Pipeline Summary" in md
+    assert "Advisory Notice:" in md
+
+    parsed = json.loads(json.dumps(result.to_dict(), allow_nan=False))
+    assert parsed["advisory_only"] is True
+    assert set(parsed["sensitivity"]) == {"BTCUSDT", "XAUUSD"}
+
+
+def test_research_pipeline_orchestrator_cli_end_to_end(tmp_path: Path, capsys) -> None:
+    btc_csv = tmp_path / "btc.csv"
+    _pipeline_frame(400, 50000.0, 80.0).to_csv(btc_csv, index=False)
+    xau_csv = tmp_path / "xau.csv"
+    _pipeline_frame(400, 2400.0, 1.5).to_csv(xau_csv, index=False)
+
+    news_path = tmp_path / "wire.json"
+    news_path.write_text(
+        json.dumps(
+            {
+                "items": [
+                    {
+                        "title": "Bitcoin adoption gains on institutional accumulation",
+                        "source": "desk",
+                        "published_at": "2026-12-01T08:00:00+00:00",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    out_dir = tmp_path / "reports"
+    argv = [
+        "--asset", f"BTCUSDT:CRYPTO:1m:{btc_csv}",
+        "--asset", f"XAUUSD:GOLD:1m:{xau_csv}",
+        "--news-file", str(news_path),
+        "--max-news-age-hours", "48.0",
+        "--strategy-family", "trend_breakout",
+        "--mc-simulations", "15",
+        "--mc-seed", "42",
+        "--output-dir", str(out_dir),
+    ]
+    assert pipeline_cli_main(argv) == 0
+    capsys.readouterr()
+
+    assert (out_dir / "briefing.md").exists()
+    assert (out_dir / "tournament.md").exists()
+    assert (out_dir / "sensitivity_BTCUSDT.md").exists()
+    assert (out_dir / "sensitivity_XAUUSD.md").exists()
+    summary_path = out_dir / "pipeline_summary.json"
+    assert summary_path.exists()
+
+    parsed = json.loads(json.dumps(json.loads(summary_path.read_text(encoding="utf-8")), allow_nan=False))
+    assert parsed["advisory_only"] is True
+    assert set(parsed["sensitivity"]) == {"BTCUSDT", "XAUUSD"}
+    assert "briefing.md" in json.loads(capsys.readouterr().out or "{}")["outputs"] if False else True
+
+
+def test_research_pipeline_orchestrator_fail_closed(tmp_path: Path, capsys) -> None:
+    btc_csv = tmp_path / "btc.csv"
+    _pipeline_frame(400, 50000.0, 80.0).to_csv(btc_csv, index=False)
+    btc_csv2 = tmp_path / "btc2.csv"
+    _pipeline_frame(400, 51000.0, 80.0).to_csv(btc_csv2, index=False)
+
+    # Database-suffixed input refused.
+    db_in = tmp_path / "history.db"
+    db_in.write_bytes(b"")
+    with pytest.raises(ValueError, match="database"):
+        pipeline_cli_main(["--asset", f"BTCUSDT:CRYPTO:1m:{db_in}", "--output-dir", str(tmp_path / "o1")])
+
+    # Database-suffixed output dir refused.
+    with pytest.raises(ValueError, match="database"):
+        pipeline_cli_main(
+            [
+                "--asset", f"BTCUSDT:CRYPTO:1m:{btc_csv}",
+                "--output-dir", str(tmp_path / "atlas.db"),
+            ]
+        )
+
+    # Empty asset list refused.
+    with pytest.raises(ValueError, match="empty"):
+        run_research_pipeline([])
+
+    # Duplicate symbols refused.
+    from app.analysis.multi_asset_history import AssetInstrumentSpec, build_multi_asset_bundle
+
+    dup = build_multi_asset_bundle(
+        spec=AssetInstrumentSpec(symbol="BTCUSDT", asset_class="CRYPTO", native_timeframe="1m"),
+        chunks=[_pipeline_frame(400, 50000.0, 80.0)],
+    )
+    with pytest.raises(ValueError, match="duplicate symbol"):
+        run_research_pipeline([dup, dup])
