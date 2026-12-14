@@ -1,6 +1,10 @@
 from datetime import datetime, timezone
+import logging
+import math
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 from app.config.settings import DEFAULT_BINANCE_BASE_URL, parse_binance_base_url, settings
 from app.market.base import MarketDataProvider
@@ -59,15 +63,40 @@ class BinanceProvider(MarketDataProvider):
     @staticmethod
     def _kline_to_candle(symbol: str, timeframe: str, k: list) -> Candle:
         open_time_ms = int(k[0])
+        open_price = float(k[1])
+        high_price = float(k[2])
+        low_price = float(k[3])
+        close_price = float(k[4])
+        volume = float(k[5])
+
+        prices = (open_price, high_price, low_price, close_price)
+        if not all(math.isfinite(p) and p > 0.0 for p in prices):
+            raise ValueError(
+                f"invalid non-positive or non-finite OHLC for {symbol} "
+                f"({timeframe}): kline={k!r}"
+            )
+
+        if high_price < max(open_price, close_price) or low_price > min(
+            open_price, close_price
+        ):
+            raise ValueError(
+                f"inconsistent OHLC for {symbol} ({timeframe}): "
+                f"O={open_price}, H={high_price}, L={low_price}, C={close_price}"
+            )
+
+        if not math.isfinite(volume) or volume < 0.0:
+            raise ValueError(
+                f"invalid volume for {symbol} ({timeframe}): volume={volume!r}"
+            )
 
         return Candle(
             symbol=symbol,
             timeframe=timeframe,
-            open=float(k[1]),
-            high=float(k[2]),
-            low=float(k[3]),
-            close=float(k[4]),
-            volume=float(k[5]),
+            open=open_price,
+            high=high_price,
+            low=low_price,
+            close=close_price,
+            volume=volume,
             timestamp=datetime.fromtimestamp(
                 open_time_ms / 1000.0,
                 tz=timezone.utc,
@@ -85,21 +114,29 @@ class BinanceProvider(MarketDataProvider):
     ) -> list[Candle]:
         """
         Convert raw Binance kline rows into Candle objects, dropping
-        any kline whose interval has not fully closed yet. Order is
-        preserved (Binance returns klines oldest-first).
+        any kline whose interval has not fully closed yet or whose
+        OHLC/volume values are invalid. Order is preserved (Binance
+        returns klines oldest-first).
 
         This is a pure function (no network I/O) so it can be unit
         tested deterministically without hitting the live API.
         """
-        closed_klines = [
-            k for k in klines
-            if cls._is_kline_closed(int(k[6]), now=now)
-        ]
+        valid_candles: list[Candle] = []
 
-        return [
-            cls._kline_to_candle(symbol, timeframe, k)
-            for k in closed_klines
-        ]
+        for k in klines:
+            try:
+                if not cls._is_kline_closed(int(k[6]), now=now):
+                    continue
+                valid_candles.append(cls._kline_to_candle(symbol, timeframe, k))
+            except (ValueError, TypeError, IndexError) as exc:
+                logger.warning(
+                    "Skipping invalid kline for %s (%s): %s",
+                    symbol,
+                    timeframe,
+                    exc,
+                )
+
+        return valid_candles
 
     # -------------------------------------------------------------
     # Ticker

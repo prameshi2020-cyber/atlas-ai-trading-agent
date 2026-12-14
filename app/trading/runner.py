@@ -381,6 +381,10 @@ class PaperTradingRunner:
         if not all(math.isfinite(v) and v > 0 for v in values):
             return self._reject("invalid latest candle range")
 
+        open_p, high_p, low_p, close_p = values
+        if high_p < max(open_p, close_p) or low_p > min(open_p, close_p):
+            return self._reject("inconsistent latest candle OHLC range")
+
         return None
 
     def _find_stop_breach(self, position, candles: list[Candle]):
