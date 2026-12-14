@@ -10,6 +10,7 @@ from app.config.settings import (
     DEFAULT_MAXIMUM_POSITION_PCT,
     DEFAULT_MINIMUM_POSITION_SIZE,
     DEFAULT_PAPER_FEE_RATE,
+    DEFAULT_PAPER_SLIPPAGE_BPS,
     DEFAULT_RISK_PER_TRADE,
     DEFAULT_STOP_ATR_MULTIPLIER,
     DEFAULT_STRATEGY_ATR_PERIOD,
@@ -83,6 +84,9 @@ async def main() -> None:
     engine = create_paper_trading_engine(
         initial_cash=10_000.0,
         fee_rate=getattr(settings, "paper_fee_rate", DEFAULT_PAPER_FEE_RATE),
+        slippage_bps=getattr(
+            settings, "paper_slippage_bps", DEFAULT_PAPER_SLIPPAGE_BPS
+        ),
         risk_config=risk_config,
         max_mark_age=timedelta(
             seconds=max(settings.market_poll_interval_seconds * 2, 120)

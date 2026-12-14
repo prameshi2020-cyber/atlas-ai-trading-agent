@@ -36,6 +36,7 @@ DEFAULT_MAX_DRAWDOWN_PCT = 0.10
 DEFAULT_MAX_CONCURRENT_POSITIONS = 1
 DEFAULT_MINIMUM_POSITION_SIZE = 0.0
 DEFAULT_PAPER_FEE_RATE = 0.001
+DEFAULT_PAPER_SLIPPAGE_BPS = 0.0
 DEFAULT_STRATEGY_FAST_PERIOD = 3
 DEFAULT_STRATEGY_SLOW_PERIOD = 5
 DEFAULT_STRATEGY_ATR_PERIOD = 3
@@ -237,6 +238,15 @@ def parse_paper_fee_rate(value: Any) -> float:
     return _parse_non_negative_float("paper_fee_rate", value)
 
 
+def parse_paper_slippage_bps(value: Any) -> float:
+    parsed = _parse_non_negative_float("paper_slippage_bps", value)
+    if parsed >= 10_000.0:
+        raise ValueError(
+            f"paper_slippage_bps must be less than 10000, got {value!r}"
+        )
+    return parsed
+
+
 def _parse_positive_int(name: str, value: Any, *, minimum: int = 1) -> int:
     if isinstance(value, bool):
         raise ValueError(f"{name} must be an integer >= {minimum}, got {value!r}")
@@ -332,6 +342,9 @@ except ImportError:
             self.paper_fee_rate = parse_paper_fee_rate(
                 os.getenv("PAPER_FEE_RATE", DEFAULT_PAPER_FEE_RATE)
             )
+            self.paper_slippage_bps = parse_paper_slippage_bps(
+                os.getenv("PAPER_SLIPPAGE_BPS", DEFAULT_PAPER_SLIPPAGE_BPS)
+            )
             self.strategy_fast_period = parse_strategy_fast_period(
                 os.getenv("STRATEGY_FAST_PERIOD", DEFAULT_STRATEGY_FAST_PERIOD)
             )
@@ -373,6 +386,7 @@ else:
         max_concurrent_positions: int = DEFAULT_MAX_CONCURRENT_POSITIONS
         minimum_position_size: float = DEFAULT_MINIMUM_POSITION_SIZE
         paper_fee_rate: float = DEFAULT_PAPER_FEE_RATE
+        paper_slippage_bps: float = DEFAULT_PAPER_SLIPPAGE_BPS
         strategy_fast_period: int = DEFAULT_STRATEGY_FAST_PERIOD
         strategy_slow_period: int = DEFAULT_STRATEGY_SLOW_PERIOD
         strategy_atr_period: int = DEFAULT_STRATEGY_ATR_PERIOD
@@ -464,6 +478,11 @@ else:
         @classmethod
         def _validate_paper_fee_rate(cls, value: Any) -> float:
             return parse_paper_fee_rate(value)
+
+        @field_validator("paper_slippage_bps", mode="before")
+        @classmethod
+        def _validate_paper_slippage_bps(cls, value: Any) -> float:
+            return parse_paper_slippage_bps(value)
 
         @field_validator("strategy_fast_period", mode="before")
         @classmethod

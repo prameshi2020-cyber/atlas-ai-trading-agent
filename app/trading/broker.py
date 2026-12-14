@@ -31,6 +31,7 @@ class PaperBroker:
         initial_cash: float = 10_000.0,
         fee_pct: float = 0.10,
         fee_rate: float | None = None,
+        slippage_bps: float = 0.0,
     ) -> None:
 
         if not math.isfinite(initial_cash) or initial_cash <= 0:
@@ -51,9 +52,19 @@ class PaperBroker:
                 "fee_pct must be non-negative"
             )
 
+        if (
+            not math.isfinite(slippage_bps)
+            or slippage_bps < 0.0
+            or slippage_bps >= 10_000.0
+        ):
+            raise ValueError(
+                "slippage_bps must be finite and in [0, 10000)"
+            )
+
         self.cash = initial_cash
         self.initial_cash = initial_cash
         self.fee_pct = fee_pct
+        self.slippage_bps = slippage_bps
         self.positions: dict[str, float] = {}
         initialize_paper_broker_database()
 
@@ -144,7 +155,26 @@ class PaperBroker:
                 reason="price must be greater than zero",
             )
 
-        notional = order.quantity * order.price
+        if self.slippage_bps == 0.0:
+            execution_price = order.price
+        elif order.side == "BUY":
+            execution_price = order.price * (1.0 + self.slippage_bps / 10_000.0)
+        else:
+            execution_price = order.price * (1.0 - self.slippage_bps / 10_000.0)
+
+        if not math.isfinite(execution_price) or execution_price <= 0:
+            return ExecutionResult(
+                success=False,
+                symbol=order.symbol,
+                side=order.side,
+                quantity=order.quantity,
+                execution_price=order.price,
+                fee=0.0,
+                timestamp=order.timestamp,
+                reason="execution price must be finite and positive",
+            )
+
+        notional = order.quantity * execution_price
 
         fee = notional * self.fee_pct / 100
         total_cost = notional + fee
@@ -256,7 +286,7 @@ class PaperBroker:
                 "symbol": order.symbol,
                 "side": order.side,
                 "quantity": order.quantity,
-                "price": order.price,
+                "price": execution_price,
                 "fee": fee,
                 "timestamp": order.timestamp.isoformat(),
             }
@@ -267,7 +297,7 @@ class PaperBroker:
             # Nothing was committed (cash, positions and ledger share one
             # transaction): undo the in-memory change so memory and disk
             # agree, then surface the failure.
-            self._undo_in_memory(order, fee)
+            self._undo_in_memory(order, fee, execution_price=execution_price)
             raise
 
         return ExecutionResult(
@@ -275,15 +305,21 @@ class PaperBroker:
             symbol=order.symbol,
             side=order.side,
             quantity=order.quantity,
-            execution_price=order.price,
+            execution_price=execution_price,
             fee=fee,
             timestamp=order.timestamp,
             reason="paper order executed",
             order_id=order.order_id,
         )
 
-    def _undo_in_memory(self, order: OrderRequest, fee: float) -> None:
-        notional = order.quantity * order.price
+    def _undo_in_memory(
+        self,
+        order: OrderRequest,
+        fee: float,
+        execution_price: float | None = None,
+    ) -> None:
+        price = order.price if execution_price is None else execution_price
+        notional = order.quantity * price
 
         if order.side == "BUY":
             self.cash += notional + fee

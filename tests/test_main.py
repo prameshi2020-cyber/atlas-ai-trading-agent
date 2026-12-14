@@ -115,6 +115,7 @@ async def test_main_wires_paper_trading_pipeline(monkeypatch):
         *,
         initial_cash,
         fee_rate=0.001,
+        slippage_bps=0.0,
         risk_config=None,
         max_mark_age=None,
     ):
@@ -340,6 +341,7 @@ async def test_main_initializes_all_databases(monkeypatch):
         *,
         initial_cash,
         fee_rate=0.001,
+        slippage_bps=0.0,
         risk_config=None,
         max_mark_age=None,
     ):

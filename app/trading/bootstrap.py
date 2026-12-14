@@ -18,6 +18,7 @@ def create_paper_trading_engine(
     *,
     initial_cash: float,
     fee_rate: float = 0.001,
+    slippage_bps: float = 0.0,
     risk_config: RiskConfig | None = None,
     mark_price_provider: MarkPriceProvider | None = None,
     max_mark_age: timedelta | None = None,
@@ -55,6 +56,7 @@ def create_paper_trading_engine(
     broker = PaperBroker(
         initial_cash=initial_cash,
         fee_rate=fee_rate,
+        slippage_bps=slippage_bps,
     )
 
     broker.load_state()
