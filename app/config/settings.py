@@ -12,6 +12,7 @@ did not understand. Contract: tests/test_settings_contract.py.
 """
 from __future__ import annotations
 
+import math
 import os
 import re
 from typing import Annotated, Any
@@ -28,6 +29,13 @@ DEFAULT_BINANCE_BASE_URL = "https://api.binance.us"
 DEFAULT_MARKET_DATA_PROVIDER = "binance"
 DEFAULT_GATEIO_BASE_URL = "https://api.gateio.ws"
 SUPPORTED_MARKET_DATA_PROVIDERS = ("binance", "gateio")
+DEFAULT_RISK_PER_TRADE = 0.01
+DEFAULT_MAXIMUM_POSITION_PCT = 1.0
+DEFAULT_DAILY_LOSS_LIMIT_PCT = 0.03
+DEFAULT_MAX_DRAWDOWN_PCT = 0.10
+DEFAULT_MAX_CONCURRENT_POSITIONS = 1
+DEFAULT_MINIMUM_POSITION_SIZE = 0.0
+DEFAULT_PAPER_FEE_RATE = 0.001
 
 _SYMBOL_PATTERN = re.compile(r"^[A-Z0-9]+$")
 _INTEGER_PATTERN = re.compile(r"^[+-]?\d+$")
@@ -151,6 +159,79 @@ def parse_gateio_base_url(value: Any) -> str:
     return url
 
 
+def _parse_finite_float(name: str, value: Any) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a finite number, got {value!r}")
+    if isinstance(value, (int, float)):
+        number = float(value)
+    elif isinstance(value, str):
+        text = value.strip()
+        if not text:
+            raise ValueError(f"{name} must be a finite number, got {value!r}")
+        try:
+            number = float(text)
+        except ValueError as exc:
+            raise ValueError(f"{name} must be a finite number, got {value!r}") from exc
+    else:
+        raise ValueError(f"{name} must be a finite number, got {value!r}")
+    if not math.isfinite(number):
+        raise ValueError(f"{name} must be a finite number, got {value!r}")
+    return number
+
+
+def _parse_positive_ratio(name: str, value: Any) -> float:
+    number = _parse_finite_float(name, value)
+    if number <= 0.0 or number > 1.0:
+        raise ValueError(f"{name} must be in (0, 1], got {value!r}")
+    return number
+
+
+def _parse_non_negative_float(name: str, value: Any) -> float:
+    number = _parse_finite_float(name, value)
+    if number < 0.0:
+        raise ValueError(f"{name} must be >= 0, got {value!r}")
+    return number
+
+
+def parse_risk_per_trade(value: Any) -> float:
+    return _parse_positive_ratio("risk_per_trade", value)
+
+
+def parse_maximum_position_pct(value: Any) -> float:
+    return _parse_positive_ratio("maximum_position_pct", value)
+
+
+def parse_daily_loss_limit_pct(value: Any) -> float:
+    return _parse_positive_ratio("daily_loss_limit_pct", value)
+
+
+def parse_max_drawdown_pct(value: Any) -> float:
+    return _parse_positive_ratio("max_drawdown_pct", value)
+
+
+def parse_max_concurrent_positions(value: Any) -> int:
+    if isinstance(value, bool):
+        raise ValueError(f"max_concurrent_positions must be an integer >= 1, got {value!r}")
+    if isinstance(value, int):
+        count = value
+    else:
+        text = str(value).strip()
+        if not _INTEGER_PATTERN.match(text):
+            raise ValueError(f"max_concurrent_positions must be an integer >= 1, got {value!r}")
+        count = int(text)
+    if count < 1:
+        raise ValueError(f"max_concurrent_positions must be an integer >= 1, got {value!r}")
+    return count
+
+
+def parse_minimum_position_size(value: Any) -> float:
+    return _parse_non_negative_float("minimum_position_size", value)
+
+
+def parse_paper_fee_rate(value: Any) -> float:
+    return _parse_non_negative_float("paper_fee_rate", value)
+
+
 # --- backends ------------------------------------------------------------------------
 
 try:
@@ -180,6 +261,27 @@ except ImportError:
             self.gateio_base_url = parse_gateio_base_url(
                 os.getenv("GATEIO_BASE_URL", DEFAULT_GATEIO_BASE_URL)
             )
+            self.risk_per_trade = parse_risk_per_trade(
+                os.getenv("RISK_PER_TRADE", DEFAULT_RISK_PER_TRADE)
+            )
+            self.maximum_position_pct = parse_maximum_position_pct(
+                os.getenv("MAXIMUM_POSITION_PCT", DEFAULT_MAXIMUM_POSITION_PCT)
+            )
+            self.daily_loss_limit_pct = parse_daily_loss_limit_pct(
+                os.getenv("DAILY_LOSS_LIMIT_PCT", DEFAULT_DAILY_LOSS_LIMIT_PCT)
+            )
+            self.max_drawdown_pct = parse_max_drawdown_pct(
+                os.getenv("MAX_DRAWDOWN_PCT", DEFAULT_MAX_DRAWDOWN_PCT)
+            )
+            self.max_concurrent_positions = parse_max_concurrent_positions(
+                os.getenv("MAX_CONCURRENT_POSITIONS", DEFAULT_MAX_CONCURRENT_POSITIONS)
+            )
+            self.minimum_position_size = parse_minimum_position_size(
+                os.getenv("MINIMUM_POSITION_SIZE", DEFAULT_MINIMUM_POSITION_SIZE)
+            )
+            self.paper_fee_rate = parse_paper_fee_rate(
+                os.getenv("PAPER_FEE_RATE", DEFAULT_PAPER_FEE_RATE)
+            )
 
 else:
     SETTINGS_BACKEND = "pydantic-settings"
@@ -195,6 +297,13 @@ else:
         binance_base_url: str = DEFAULT_BINANCE_BASE_URL
         market_data_provider: str = DEFAULT_MARKET_DATA_PROVIDER
         gateio_base_url: str = DEFAULT_GATEIO_BASE_URL
+        risk_per_trade: float = DEFAULT_RISK_PER_TRADE
+        maximum_position_pct: float = DEFAULT_MAXIMUM_POSITION_PCT
+        daily_loss_limit_pct: float = DEFAULT_DAILY_LOSS_LIMIT_PCT
+        max_drawdown_pct: float = DEFAULT_MAX_DRAWDOWN_PCT
+        max_concurrent_positions: int = DEFAULT_MAX_CONCURRENT_POSITIONS
+        minimum_position_size: float = DEFAULT_MINIMUM_POSITION_SIZE
+        paper_fee_rate: float = DEFAULT_PAPER_FEE_RATE
 
         model_config = SettingsConfigDict(
             env_file=".env",
@@ -246,6 +355,41 @@ else:
         @classmethod
         def _validate_gateio_base_url(cls, value: Any) -> str:
             return parse_gateio_base_url(value)
+
+        @field_validator("risk_per_trade", mode="before")
+        @classmethod
+        def _validate_risk_per_trade(cls, value: Any) -> float:
+            return parse_risk_per_trade(value)
+
+        @field_validator("maximum_position_pct", mode="before")
+        @classmethod
+        def _validate_maximum_position_pct(cls, value: Any) -> float:
+            return parse_maximum_position_pct(value)
+
+        @field_validator("daily_loss_limit_pct", mode="before")
+        @classmethod
+        def _validate_daily_loss_limit_pct(cls, value: Any) -> float:
+            return parse_daily_loss_limit_pct(value)
+
+        @field_validator("max_drawdown_pct", mode="before")
+        @classmethod
+        def _validate_max_drawdown_pct(cls, value: Any) -> float:
+            return parse_max_drawdown_pct(value)
+
+        @field_validator("max_concurrent_positions", mode="before")
+        @classmethod
+        def _validate_max_concurrent_positions(cls, value: Any) -> int:
+            return parse_max_concurrent_positions(value)
+
+        @field_validator("minimum_position_size", mode="before")
+        @classmethod
+        def _validate_minimum_position_size(cls, value: Any) -> float:
+            return parse_minimum_position_size(value)
+
+        @field_validator("paper_fee_rate", mode="before")
+        @classmethod
+        def _validate_paper_fee_rate(cls, value: Any) -> float:
+            return parse_paper_fee_rate(value)
 
 
 settings = Settings()

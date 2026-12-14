@@ -1,7 +1,17 @@
 import asyncio
 import logging
 
-from app.config.settings import DEFAULT_MARKET_DATA_PROVIDER, settings
+from app.config.settings import (
+    DEFAULT_DAILY_LOSS_LIMIT_PCT,
+    DEFAULT_MARKET_DATA_PROVIDER,
+    DEFAULT_MAX_CONCURRENT_POSITIONS,
+    DEFAULT_MAX_DRAWDOWN_PCT,
+    DEFAULT_MAXIMUM_POSITION_PCT,
+    DEFAULT_MINIMUM_POSITION_SIZE,
+    DEFAULT_PAPER_FEE_RATE,
+    DEFAULT_RISK_PER_TRADE,
+    settings,
+)
 from app.database.models import (
     initialize_database,
     initialize_candle_database,
@@ -12,6 +22,7 @@ from app.market.binance import BinanceProvider
 from app.market.gateio import GateIoProvider
 from app.market.collector import MarketCollector
 from app.market.warmup import MarketWarmup
+from app.risk.models import RiskConfig
 from app.strategy.engine import StrategyEngine
 from app.strategy.stop_policy import StopPolicy
 from app.trading.bootstrap import create_paper_trading_engine
@@ -43,8 +54,30 @@ async def main() -> None:
     initialize_pending_intents_database()
 
     # Paper trading engine only.
+    risk_config = RiskConfig(
+        risk_per_trade=getattr(settings, "risk_per_trade", DEFAULT_RISK_PER_TRADE),
+        maximum_position_pct=getattr(
+            settings, "maximum_position_pct", DEFAULT_MAXIMUM_POSITION_PCT
+        ),
+        daily_loss_limit_pct=getattr(
+            settings, "daily_loss_limit_pct", DEFAULT_DAILY_LOSS_LIMIT_PCT
+        ),
+        max_drawdown_pct=getattr(
+            settings, "max_drawdown_pct", DEFAULT_MAX_DRAWDOWN_PCT
+        ),
+        max_concurrent_positions=getattr(
+            settings,
+            "max_concurrent_positions",
+            DEFAULT_MAX_CONCURRENT_POSITIONS,
+        ),
+        minimum_position_size=getattr(
+            settings, "minimum_position_size", DEFAULT_MINIMUM_POSITION_SIZE
+        ),
+    )
     engine = create_paper_trading_engine(
         initial_cash=10_000.0,
+        fee_rate=getattr(settings, "paper_fee_rate", DEFAULT_PAPER_FEE_RATE),
+        risk_config=risk_config,
     )
 
     if settings.defer_execution:

@@ -35,6 +35,13 @@ ENV_KEYS = (
     "BINANCE_BASE_URL",
     "MARKET_DATA_PROVIDER",
     "GATEIO_BASE_URL",
+    "RISK_PER_TRADE",
+    "MAXIMUM_POSITION_PCT",
+    "DAILY_LOSS_LIMIT_PCT",
+    "MAX_DRAWDOWN_PCT",
+    "MAX_CONCURRENT_POSITIONS",
+    "MINIMUM_POSITION_SIZE",
+    "PAPER_FEE_RATE",
 )
 BACKENDS = ("pydantic-settings", "fallback")
 
@@ -111,6 +118,13 @@ def test_defaults_are_identical_across_backends(make_settings):
     assert s.binance_base_url == "https://api.binance.us"
     assert s.market_data_provider == "binance"
     assert s.gateio_base_url == "https://api.gateio.ws"
+    assert s.risk_per_trade == 0.01
+    assert s.maximum_position_pct == 1.0
+    assert s.daily_loss_limit_pct == 0.03
+    assert s.max_drawdown_pct == 0.10
+    assert s.max_concurrent_positions == 1
+    assert s.minimum_position_size == 0.0
+    assert s.paper_fee_rate == 0.001
 
 
 # --- SYMBOLS ------------------------------------------------------------------
@@ -278,3 +292,69 @@ def test_gateio_base_url_is_trimmed_and_trailing_slash_stripped(make_settings):
 def test_invalid_gateio_base_url_is_rejected(make_settings, raw):
     with pytest.raises(ValueError):
         make_settings(GATEIO_BASE_URL=raw)
+
+
+# --- RISK & PAPER FEE SETTINGS ------------------------------------------------------
+
+
+def test_risk_and_fee_settings_parse_valid_values(make_settings):
+    s = make_settings(
+        RISK_PER_TRADE=" 0.02 ",
+        MAXIMUM_POSITION_PCT="0.25",
+        DAILY_LOSS_LIMIT_PCT="0.05",
+        MAX_DRAWDOWN_PCT="0.15",
+        MAX_CONCURRENT_POSITIONS="3",
+        MINIMUM_POSITION_SIZE="0.001",
+        PAPER_FEE_RATE="0.0005",
+    )
+
+    assert s.risk_per_trade == 0.02
+    assert s.maximum_position_pct == 0.25
+    assert s.daily_loss_limit_pct == 0.05
+    assert s.max_drawdown_pct == 0.15
+    assert s.max_concurrent_positions == 3
+    assert s.minimum_position_size == 0.001
+    assert s.paper_fee_rate == 0.0005
+
+
+def test_zero_fee_rate_and_unit_position_pct_are_accepted(make_settings):
+    s = make_settings(
+        MAXIMUM_POSITION_PCT="1.0",
+        MINIMUM_POSITION_SIZE="0",
+        PAPER_FEE_RATE="0",
+    )
+
+    assert s.maximum_position_pct == 1.0
+    assert s.minimum_position_size == 0.0
+    assert s.paper_fee_rate == 0.0
+
+
+@pytest.mark.parametrize(
+    "env_key",
+    [
+        "RISK_PER_TRADE",
+        "MAXIMUM_POSITION_PCT",
+        "DAILY_LOSS_LIMIT_PCT",
+        "MAX_DRAWDOWN_PCT",
+    ],
+)
+@pytest.mark.parametrize("raw", ["0", "-0.01", "1.01", "2", "nan", "inf", "-inf", "", "   ", "true", "abc"])
+def test_invalid_ratio_risk_settings_are_rejected(make_settings, env_key, raw):
+    with pytest.raises(ValueError):
+        make_settings(**{env_key: raw})
+
+
+@pytest.mark.parametrize("raw", ["0", "-1", "1.5", "abc", "", "   ", "true"])
+def test_invalid_max_concurrent_positions_is_rejected(make_settings, raw):
+    with pytest.raises(ValueError):
+        make_settings(MAX_CONCURRENT_POSITIONS=raw)
+
+
+@pytest.mark.parametrize(
+    "env_key",
+    ["MINIMUM_POSITION_SIZE", "PAPER_FEE_RATE"],
+)
+@pytest.mark.parametrize("raw", ["-0.0001", "-1", "nan", "inf", "-inf", "", "   ", "false", "abc"])
+def test_invalid_non_negative_float_settings_are_rejected(make_settings, env_key, raw):
+    with pytest.raises(ValueError):
+        make_settings(**{env_key: raw})
