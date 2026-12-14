@@ -659,18 +659,10 @@ class PaperTradingRunner:
                 reason="position already matches intent side",
             )
 
-        # Exactly one caller can win this claim; after it, a crash leaves
-        # the intent EXECUTING (never silently PENDING again).
-        if not intent_manager.claim_for_execution(intent.intent_id):
-            return RunnerResult(
-                action="HOLD",
-                execution=None,
-                reason="intent is no longer pending",
-            )
-
         entry_price = float(latest.open)
 
-        # Validate everything that can fail BEFORE any order is sent.
+        # Validate everything that can fail BEFORE claiming or sending any order.
+        # If validation fails pre-claim, the intent remains PENDING.
         try:
             stop_price = self.stop_policy.calculate(
                 side=intent.side,
@@ -678,16 +670,19 @@ class PaperTradingRunner:
                 atr=intent.atr,
             )
         except (ValueError, TypeError) as exc:
-            self._finish_intent(
-                intent.intent_id,
-                "FAILED",
-                f"stop could not be calculated: {exc}",
-            )
-
             return RunnerResult(
                 action="INTENT_FAILED",
                 execution=None,
                 reason=f"stop could not be calculated: {exc}",
+            )
+
+        # Exactly one caller can win this claim; after it, a crash leaves
+        # the intent EXECUTING (never silently PENDING again).
+        if not intent_manager.claim_for_execution(intent.intent_id):
+            return RunnerResult(
+                action="HOLD",
+                execution=None,
+                reason="intent is no longer pending",
             )
 
         closed_trade_id: str | None = None
