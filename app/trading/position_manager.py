@@ -22,13 +22,16 @@ class PositionManager:
 
     def load_positions(self) -> None:
         positions = load_positions()
+        valid_positions: list[Position] = []
 
         for position in positions:
             if position.quantity <= 0:
-                raise ValueError(
-                    f"invalid persisted position quantity for "
-                    f"{position.symbol}"
+                logger.warning(
+                    "Skipping persisted position with non-positive quantity for %s: %s",
+                    position.symbol,
+                    position.quantity,
                 )
+                continue
 
             if position.entry_price <= 0:
                 raise ValueError(
@@ -40,7 +43,7 @@ class PositionManager:
                 raise ValueError(
                     f"invalid persisted position entry_fee for "
                     f"{position.symbol}"
-               )
+                )
 
             if position.side not in ("LONG", "SHORT"):
                 raise ValueError(
@@ -48,7 +51,6 @@ class PositionManager:
                     f"{position.symbol}"
                 )
 
-        for position in positions:
             if (
                 position.entry_time.tzinfo is None
                 or position.entry_time.utcoffset() is None
@@ -63,9 +65,11 @@ class PositionManager:
                 position.entry_time = aware
                 update_position_entry_time(position.symbol, aware.isoformat())
 
+            valid_positions.append(position)
+
         self._positions = {
             position.symbol: position
-            for position in positions
+            for position in valid_positions
         }
 
     def get_position(self, symbol: str) -> Position | None:
