@@ -509,3 +509,79 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main(sys.argv[1:]))
+
+
+import math
+from typing import Iterable
+
+
+def _validate_finite_floats(values: Iterable[float], *, allow_negative: bool, name: str) -> list[float]:
+    result: list[float] = []
+    for val in values:
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+            raise ValueError(f"{name} entries must be finite numbers")
+        fval = float(val)
+        if not allow_negative and fval < 0.0:
+            raise ValueError(f"{name} entries cannot be negative")
+        result.append(fval)
+    return result
+
+
+def compute_trade_expectancy(pnls: Iterable[float]) -> dict[str, float | int]:
+    """Compute trade expectancy and win/loss averages from closed trade PnLs."""
+    vals = _validate_finite_floats(pnls, allow_negative=True, name="pnls")
+    total = len(vals)
+    if total == 0:
+        return {
+            "trades": 0,
+            "wins": 0,
+            "losses": 0,
+            "win_rate": 0.0,
+            "avg_win": 0.0,
+            "avg_loss": 0.0,
+            "expectancy": 0.0,
+        }
+
+    wins = [x for x in vals if x > 0.0]
+    losses = [abs(x) for x in vals if x < 0.0]
+    win_count = len(wins)
+    loss_count = len(losses)
+
+    win_rate = win_count / total
+    loss_rate = loss_count / total
+    avg_win = (sum(wins) / win_count) if win_count > 0 else 0.0
+    avg_loss = (sum(losses) / loss_count) if loss_count > 0 else 0.0
+    expectancy = (win_rate * avg_win) - (loss_rate * avg_loss)
+
+    return {
+        "trades": total,
+        "wins": win_count,
+        "losses": loss_count,
+        "win_rate": win_rate,
+        "avg_win": avg_win,
+        "avg_loss": avg_loss,
+        "expectancy": expectancy,
+    }
+
+
+def compute_friction_ratio(
+    *,
+    fees: Iterable[float],
+    slippage_costs: Iterable[float],
+    gross_pnls: Iterable[float],
+) -> float:
+    """Compute total friction cost divided by total absolute gross PnL."""
+    fee_vals = _validate_finite_floats(fees, allow_negative=False, name="fees")
+    slip_vals = _validate_finite_floats(slippage_costs, allow_negative=False, name="slippage_costs")
+    gross_vals = _validate_finite_floats(gross_pnls, allow_negative=True, name="gross_pnls")
+
+    total_friction = sum(fee_vals) + sum(slip_vals)
+    total_abs_gross = sum(abs(g) for g in gross_vals)
+
+    if total_abs_gross == 0.0:
+        return 0.0
+
+    ratio = total_friction / total_abs_gross
+    if not math.isfinite(ratio):
+        raise ValueError("friction ratio must be finite")
+    return ratio

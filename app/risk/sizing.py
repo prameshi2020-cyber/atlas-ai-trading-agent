@@ -189,3 +189,77 @@ def calculate_position_size(
         return 0.0, risk_amount, 0.0
 
     return quantity, risk_amount, position_notional
+
+
+def calculate_friction_adjusted_stop_quantity(
+    *,
+    equity: float,
+    entry_price: float,
+    stop_price: float,
+    risk_per_trade: float,
+    side: str = "LONG",
+    fee_rate: float = 0.0,
+    slippage_bps: float = 0.0,
+    min_unit_loss: float = 1e-12,
+) -> tuple[float, float, float]:
+    """
+    Calculate stop-based position size accounting for entry/exit slippage and fees.
+
+    Returns:
+        (quantity, risk_amount, unit_loss)
+    """
+    nums = (
+        equity,
+        entry_price,
+        stop_price,
+        risk_per_trade,
+        fee_rate,
+        slippage_bps,
+        min_unit_loss,
+    )
+    if not all(
+        not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v)
+        for v in nums
+    ):
+        raise ValueError("all friction sizing inputs must be finite")
+
+    if equity <= 0.0:
+        raise ValueError("equity must be greater than zero")
+    if entry_price <= 0.0:
+        raise ValueError("entry_price must be greater than zero")
+    if stop_price <= 0.0:
+        raise ValueError("stop_price must be greater than zero")
+    if risk_per_trade <= 0.0:
+        raise ValueError("risk_per_trade must be greater than zero")
+    if fee_rate < 0.0:
+        raise ValueError("fee_rate cannot be negative")
+    if slippage_bps < 0.0 or slippage_bps >= 10_000.0:
+        raise ValueError("slippage_bps must be in [0, 10000)")
+    if min_unit_loss <= 0.0:
+        raise ValueError("min_unit_loss must be greater than zero")
+
+    normalized_side = side.upper()
+    if normalized_side not in ("LONG", "SHORT"):
+        raise ValueError("side must be LONG or SHORT")
+
+    if math.isclose(float(entry_price), float(stop_price), rel_tol=0.0, abs_tol=0.0):
+        raise ValueError("stop distance must be greater than zero")
+
+    s = float(slippage_bps) / 10_000.0
+    f = float(fee_rate)
+    ep = float(entry_price)
+    sp = float(stop_price)
+
+    if normalized_side == "LONG":
+        raw_unit_loss = ep * (1.0 + s) * (1.0 + f) - sp * (1.0 - s) * (1.0 - f)
+    else:
+        raw_unit_loss = sp * (1.0 + s) * (1.0 + f) - ep * (1.0 - s) * (1.0 - f)
+
+    unit_loss = max(float(min_unit_loss), raw_unit_loss)
+    risk_amount = float(equity) * float(risk_per_trade)
+    quantity = risk_amount / unit_loss
+
+    if not math.isfinite(quantity) or quantity < 0.0:
+        return 0.0, risk_amount, unit_loss
+
+    return quantity, risk_amount, unit_loss
