@@ -1,7 +1,7 @@
 import asyncio
 import logging
 
-from app.config.settings import settings
+from app.config.settings import DEFAULT_MARKET_DATA_PROVIDER, settings
 from app.database.models import (
     initialize_database,
     initialize_candle_database,
@@ -72,7 +72,12 @@ async def main() -> None:
 
         logging.info("Deferred execution is ENABLED (defer_execution=True)")
 
-    if settings.market_data_provider == "gateio":
+    provider_name = getattr(
+        settings,
+        "market_data_provider",
+        DEFAULT_MARKET_DATA_PROVIDER,
+    )
+    if isinstance(provider_name, str) and provider_name.strip().lower() == "gateio":
         provider = GateIoProvider()
     else:
         provider = BinanceProvider()

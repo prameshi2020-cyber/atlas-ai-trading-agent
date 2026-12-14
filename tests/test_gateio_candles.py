@@ -246,3 +246,60 @@ def test_main_wires_gateio_provider_when_configured(monkeypatch):
 
     assert isinstance(captured["warmup_provider"], GateIoProvider)
     assert isinstance(captured["collector_provider"], GateIoProvider)
+
+
+def test_providers_and_main_fallback_when_settings_is_minimal_namespace(monkeypatch):
+    from types import SimpleNamespace
+    import app.main as main_module
+    import app.market.binance as binance_module
+    import app.market.gateio as gateio_module
+    from app.market.binance import BinanceProvider
+
+    minimal_settings = SimpleNamespace(
+        environment="test",
+        symbols=["BTCUSDT"],
+        market_poll_interval_seconds=60,
+        defer_execution=False,
+    )
+
+    monkeypatch.setattr(binance_module, "settings", minimal_settings)
+    monkeypatch.setattr(gateio_module, "settings", minimal_settings)
+    monkeypatch.setattr(main_module, "settings", minimal_settings)
+
+    assert BinanceProvider().base_url == "https://api.binance.us"
+    assert GateIoProvider().base_url == "https://api.gateio.ws"
+
+    monkeypatch.setattr(main_module, "initialize_database", lambda: None)
+    monkeypatch.setattr(main_module, "initialize_candle_database", lambda: None)
+    monkeypatch.setattr(main_module, "initialize_position_database", lambda: None)
+    monkeypatch.setattr(main_module, "initialize_pending_intents_database", lambda: None)
+    monkeypatch.setattr(main_module, "create_paper_trading_engine", lambda **kwargs: mock.MagicMock())
+
+    captured = {}
+
+    class DummyWarmup:
+        def __init__(self, provider, symbols, limit):
+            captured["warmup_provider"] = provider
+
+        async def warmup(self):
+            return {"BTCUSDT": 0}
+
+    class DummyCollector:
+        def __init__(self, provider, symbols, interval_seconds):
+            captured["collector_provider"] = provider
+
+    class DummyOrchestrator:
+        def __init__(self, collector, trading_service, strategies, interval_seconds):
+            pass
+
+        async def run(self):
+            return None
+
+    monkeypatch.setattr(main_module, "MarketWarmup", DummyWarmup)
+    monkeypatch.setattr(main_module, "MarketCollector", DummyCollector)
+    monkeypatch.setattr(main_module, "TradingOrchestrator", DummyOrchestrator)
+
+    asyncio.run(main_module.main())
+
+    assert isinstance(captured["warmup_provider"], BinanceProvider)
+    assert isinstance(captured["collector_provider"], BinanceProvider)

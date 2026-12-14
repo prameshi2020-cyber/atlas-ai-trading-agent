@@ -60,7 +60,7 @@ class GateIoProvider(MarketDataProvider):
         elif self.BASE_URL != DEFAULT_GATEIO_BASE_URL:
             self.base_url = parse_gateio_base_url(self.BASE_URL)
         else:
-            self.base_url = settings.gateio_base_url
+            self.base_url = getattr(settings, "gateio_base_url", DEFAULT_GATEIO_BASE_URL)
 
     # -------------------------------------------------------------
     # Symbol and timeframe validation

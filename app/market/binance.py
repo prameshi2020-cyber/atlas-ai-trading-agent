@@ -35,7 +35,7 @@ class BinanceProvider(MarketDataProvider):
         elif self.BASE_URL != DEFAULT_BINANCE_BASE_URL:
             self.base_url = parse_binance_base_url(self.BASE_URL)
         else:
-            self.base_url = settings.binance_base_url
+            self.base_url = getattr(settings, "binance_base_url", DEFAULT_BINANCE_BASE_URL)
 
     # -------------------------------------------------------------
     # Closed-candle detection
