@@ -162,6 +162,48 @@ PowerShell 7 examples:
   --output "reports/xauusd_sensitivity.json"
 ```
 
+### 9. `app.analysis.research_pipeline` — unified end-to-end orchestrator
+
+Runs the full advisory stack in one offline pass: unified briefing (regime/volatility + correlation + news), multi-asset tournament, and per-symbol parameter sensitivity. Writes a fixed set of artifacts into `--output-dir`.
+
+| Flag | Required | Description |
+| --- | --- | --- |
+| `--asset SYMBOL:ASSET_CLASS:TIMEFRAME:PATH1[,PATH2...]` | yes (repeatable) | Market history inputs; duplicate symbols fail closed. |
+| `--resample-to TF` | no | Optional causal resample target (e.g. `5m`, `15m`, `1h`). |
+| `--sort-timestamps` | no | Sort rows ascending before stitching. |
+| `--news-file PATH` | no (repeatable) | Local news file: `.xml` (RSS) or `.json` (list or `{"items": [...]}`); DB extensions refused. |
+| `--max-news-age-hours H` | no | Positive float; older headlines are excluded **and counted** (lookahead-safe). |
+| `--strategy-family FAMILY` | no (default `trend_breakout`) | One of `trend_breakout`, `mean_reversion`, `momentum_pullback`; drives the sensitivity stage. |
+| `--mc-simulations N` | no (default `100`) | Monte Carlo bootstrap count per asset in the tournament stage. |
+| `--mc-seed N` | no (default `42`) | Deterministic RNG seed. |
+| `--output-dir DIR` | yes | Directory for generated artifacts; refuses database paths (`atlas.db` included). |
+
+Generated artifacts inside `--output-dir`:
+
+| File | Content |
+| --- | --- |
+| `briefing.md` | Unified briefing: portfolio posture, per-asset-class advisory stances, correlation section, macro-news highlights. |
+| `tournament.md` | Multi-asset tournament: selected candidates, approved counts, best OOS metrics, MC ruin probabilities, rejection reasons. |
+| `sensitivity_<SYMBOL>.md` | One file per quality-passing symbol: perturbed-parameter points, pass ratio, dispersions, stability classification. |
+| `pipeline_summary.json` | Combined strict-JSON snapshot of all three stages (`allow_nan=False`), under keys `briefing`, `tournament`, `sensitivity`. |
+
+Database-path refusal: any `--asset` path, `--news-file`, or `--output-dir` ending in `.db` / `.sqlite` / `.sqlite3` — or named `atlas.db` — raises `ValueError` before any computation or file write.
+
+PowerShell 7 example across CRYPTO, GOLD, FX, and STOCKS with an offline news file:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.analysis.research_pipeline `
+  --asset "BTCUSDT:CRYPTO:1h:data/research/btcusdt_1h.csv" `
+  --asset "XAUUSD:GOLD:1h:data/research/xauusd_1h.csv" `
+  --asset "EURUSD:FX:1h:data/research/eurusd_1h.csv" `
+  --asset "AAPL:STOCKS:1h:data/research/aapl_1h.csv" `
+  --news-file "data/research/macro_wire.xml" `
+  --max-news-age-hours 24 `
+  --strategy-family trend_breakout `
+  --mc-simulations 50 --mc-seed 42 `
+  --output-dir "reports/pipeline_run"
+```
+
 ---
 
 ## Closed-trade CSV / JSON schema (for `journal_analytics`)
