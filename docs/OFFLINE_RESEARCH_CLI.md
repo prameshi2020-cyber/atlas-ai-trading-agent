@@ -105,6 +105,75 @@ Deterministic in-memory sentiment/risk scoring for headlines (zero network).
 | `--source LABEL` | no (default `manual`) | Source label. |
 | `--json` | no | Emit strict JSON instead of a text summary. |
 
+### 7. `app.analysis.journal_analytics` — trade journal analytics
+
+Offline analytics over local closed-trade exports: win/loss/breakeven counts, win rate, gross profit/loss, net PnL, fees, profit factor, expectancy, max consecutive losses, and peak-to-trough equity drawdown, plus per-symbol and per-exit-reason breakdowns.
+
+| Flag | Required | Description |
+| --- | --- | --- |
+| `--trades-file PATH` | yes | Local `.csv` or `.json` closed-trade export; `.db` / `.sqlite` / `.sqlite3` / `atlas.db` refused. |
+| `--initial-capital X` | no (default `10000.0`) | Starting equity for drawdown computation; must be finite and positive. |
+| `--format markdown\|json` | no (default `markdown`) | Output rendering. JSON is strict (`allow_nan=False`); profit factor is `null` when there are no losses. |
+| `--output PATH` | no | Write report to file; database extensions refused. |
+
+Fail-closed behaviour: empty trade sets, missing/invalid required fields, non-finite values, non-positive quantities or prices, zero/negative initial capital, and missing files all raise instead of producing partial reports.
+
+---
+
+## Closed-trade CSV / JSON schema (for `journal_analytics`)
+
+Required fields in every trade record:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `symbol` | string | Non-empty instrument symbol (upper-cased on load). |
+| `side` | string | Non-empty, e.g. `LONG` / `SHORT`. |
+| `quantity` | number | Finite, strictly positive. |
+| `entry_price` | number | Finite, strictly positive. |
+| `exit_price` | number | Finite, strictly positive. |
+| `pnl` | number | Finite realized PnL of the closed trade. |
+
+Optional fields:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `fee` | number | Default `0.0` when absent. |
+| `entry_time` | string | Free-form timestamp label. |
+| `exit_time` | string | Free-form timestamp label. |
+| `exit_reason` | string | Default `"unspecified"`; used for the per-reason breakdown. |
+| `status` | string | Default `"closed"`. |
+
+CSV example:
+
+```csv
+symbol,side,quantity,entry_price,exit_price,pnl,fee,entry_time,exit_time,exit_reason,status
+BTCUSDT,LONG,0.1,50000.0,52000.0,190.0,10.0,2026-12-01T10:00:00Z,2026-12-01T14:00:00Z,take_profit,closed
+XAUUSD,LONG,1.0,2400.0,2450.0,40.0,10.0,2026-12-01T09:00:00Z,2026-12-01T15:00:00Z,take_profit,closed
+EURUSD,SHORT,10000,1.10,1.10,0.0,5.0,2026-12-01T08:00:00Z,2026-12-01T12:00:00Z,manual_flat,closed
+```
+
+JSON example (list of objects, or a dict with a `trades` list):
+
+```json
+{
+  "trades": [
+    {
+      "symbol": "BTCUSDT",
+      "side": "LONG",
+      "quantity": 0.1,
+      "entry_price": 50000.0,
+      "exit_price": 52000.0,
+      "pnl": 190.0,
+      "fee": 10.0,
+      "entry_time": "2026-12-01T10:00:00Z",
+      "exit_time": "2026-12-01T14:00:00Z",
+      "exit_reason": "take_profit",
+      "status": "closed"
+    }
+  ]
+}
+```
+
 ---
 
 ## Data schemas
@@ -253,6 +322,25 @@ data/research/desk_notes.json  (JSON news)
   --headline "Bitcoin ETF approval drives record inflows" `
   --headline "Exchange hack triggers panic selloff" `
   --source manual --json
+```
+
+### Trade journal analytics (CSV export)
+
+```powershell
+.\.venv\Scripts\python.exe -m app.analysis.journal_analytics `
+  --trades-file "data/research/closed_trades.csv" `
+  --initial-capital 10000.0 `
+  --format markdown
+```
+
+### Trade journal analytics (JSON export, custom capital, saved output)
+
+```powershell
+.\.venv\Scripts\python.exe -m app.analysis.journal_analytics `
+  --trades-file "data/research/closed_trades.json" `
+  --initial-capital 25000.0 `
+  --format json `
+  --output "reports/journal_summary.json"
 ```
 
 ---
