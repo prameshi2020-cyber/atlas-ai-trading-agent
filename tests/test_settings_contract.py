@@ -32,6 +32,9 @@ ENV_KEYS = (
     "SYMBOLS",
     "CLAUDE_MODEL",
     "DEFER_EXECUTION",
+    "BINANCE_BASE_URL",
+    "MARKET_DATA_PROVIDER",
+    "GATEIO_BASE_URL",
 )
 BACKENDS = ("pydantic-settings", "fallback")
 
@@ -105,6 +108,9 @@ def test_defaults_are_identical_across_backends(make_settings):
     assert s.symbols == ["BTCUSDT", "ETHUSDT", "SOLUSDT"]
     assert s.claude_model == make_settings.module.DEFAULT_CLAUDE_MODEL
     assert s.defer_execution is False
+    assert s.binance_base_url == "https://api.binance.us"
+    assert s.market_data_provider == "binance"
+    assert s.gateio_base_url == "https://api.gateio.ws"
 
 
 # --- SYMBOLS ------------------------------------------------------------------
@@ -205,3 +211,70 @@ def test_environment_is_passed_through(make_settings):
 def test_empty_environment_is_rejected(make_settings):
     with pytest.raises(ValueError):
         make_settings(ENVIRONMENT="   ")
+
+
+# --- BINANCE_BASE_URL ---------------------------------------------------------------
+
+
+def test_binance_base_url_is_trimmed_and_trailing_slash_stripped(make_settings):
+    s = make_settings(BINANCE_BASE_URL="  https://data-api.binance.vision///  ")
+    assert s.binance_base_url == "https://data-api.binance.vision"
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "",
+        "   ",
+        "api.binance.us",
+        "ftp://api.binance.us",
+        "https://",
+        "https://api.binance.us/bad path",
+    ],
+)
+def test_invalid_binance_base_url_is_rejected(make_settings, raw):
+    with pytest.raises(ValueError):
+        make_settings(BINANCE_BASE_URL=raw)
+
+
+# --- MARKET_DATA_PROVIDER & GATEIO_BASE_URL -----------------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("binance", "binance"),
+        ("  GateIO  ", "gateio"),
+        ("GATEIO", "gateio"),
+    ],
+)
+def test_market_data_provider_is_normalized(make_settings, raw, expected):
+    s = make_settings(MARKET_DATA_PROVIDER=raw)
+    assert s.market_data_provider == expected
+
+
+@pytest.mark.parametrize("raw", ["", "   ", "kraken", "coingecko", "123"])
+def test_invalid_market_data_provider_is_rejected(make_settings, raw):
+    with pytest.raises(ValueError):
+        make_settings(MARKET_DATA_PROVIDER=raw)
+
+
+def test_gateio_base_url_is_trimmed_and_trailing_slash_stripped(make_settings):
+    s = make_settings(GATEIO_BASE_URL="  https://api.gateio.ws///  ")
+    assert s.gateio_base_url == "https://api.gateio.ws"
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "",
+        "   ",
+        "api.gateio.ws",
+        "ftp://api.gateio.ws",
+        "https://",
+        "https://api.gateio.ws/bad path",
+    ],
+)
+def test_invalid_gateio_base_url_is_rejected(make_settings, raw):
+    with pytest.raises(ValueError):
+        make_settings(GATEIO_BASE_URL=raw)

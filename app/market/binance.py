@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 
 import httpx
 
+from app.config.settings import DEFAULT_BINANCE_BASE_URL, parse_binance_base_url, settings
 from app.market.base import MarketDataProvider
 from app.market.models import Ticker, Candle
 
@@ -26,7 +27,15 @@ class BinanceProvider(MarketDataProvider):
     or returned as if it were closed.
     """
 
-    BASE_URL = "https://api.binance.us"
+    BASE_URL = DEFAULT_BINANCE_BASE_URL
+
+    def __init__(self, base_url: str | None = None) -> None:
+        if base_url is not None:
+            self.base_url = parse_binance_base_url(base_url)
+        elif self.BASE_URL != DEFAULT_BINANCE_BASE_URL:
+            self.base_url = parse_binance_base_url(self.BASE_URL)
+        else:
+            self.base_url = settings.binance_base_url
 
     # -------------------------------------------------------------
     # Closed-candle detection
@@ -100,7 +109,7 @@ class BinanceProvider(MarketDataProvider):
         symbol = symbol.upper()
 
         async with httpx.AsyncClient(
-            base_url=self.BASE_URL,
+            base_url=self.base_url,
             timeout=10.0,
         ) as client:
             response = await client.get(
@@ -142,7 +151,7 @@ class BinanceProvider(MarketDataProvider):
         symbol = symbol.upper()
 
         async with httpx.AsyncClient(
-            base_url=self.BASE_URL,
+            base_url=self.base_url,
             timeout=10.0,
         ) as client:
             response = await client.get(
@@ -221,7 +230,7 @@ class BinanceProvider(MarketDataProvider):
         fetch_limit = min(limit + 1, 1000)
 
         async with httpx.AsyncClient(
-            base_url=self.BASE_URL,
+            base_url=self.base_url,
             timeout=15.0,
         ) as client:
             response = await client.get(

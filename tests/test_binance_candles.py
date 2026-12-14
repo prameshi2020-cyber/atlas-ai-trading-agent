@@ -200,3 +200,60 @@ def test_get_historical_candles_drops_trailing_forming_candle():
     assert len(candles) == 3
     assert [c.close for c in candles] == [100.0, 101.0, 102.0]
     assert 999.0 not in [c.close for c in candles]
+
+
+# ---------------------------------------------------------------------
+# A3: configurable base_url regression checks (no live network)
+# ---------------------------------------------------------------------
+
+
+def test_binance_provider_defaults_to_binance_us_base_url():
+    provider = BinanceProvider()
+    assert provider.base_url == "https://api.binance.us"
+
+
+def test_binance_provider_reads_base_url_from_settings(monkeypatch):
+    import app.market.binance as binance_module
+
+    monkeypatch.setattr(
+        binance_module.settings,
+        "binance_base_url",
+        "https://data-api.binance.vision",
+    )
+
+    real_now = datetime.now(timezone.utc)
+    now_ms = int(real_now.timestamp() * 1000)
+    closed_kline = _kline(1_000, now_ms - 5_000, close=123.45)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "data-api.binance.vision"
+        assert request.url.path == "/api/v3/klines"
+        return httpx.Response(200, json=[closed_kline])
+
+    transport = httpx.MockTransport(handler)
+    real_async_client = httpx.AsyncClient
+
+    def fake_async_client(*args, **kwargs):
+        kwargs["transport"] = transport
+        return real_async_client(*args, **kwargs)
+
+    provider = BinanceProvider()
+    assert provider.base_url == "https://data-api.binance.vision"
+
+    with mock.patch("app.market.binance.httpx.AsyncClient", fake_async_client):
+        candle = asyncio.run(provider.get_candle("BTCUSDT", "1m"))
+
+    assert candle.close == 123.45
+
+
+def test_binance_provider_explicit_base_url_overrides_settings_and_validates():
+    provider = BinanceProvider(base_url="https://example.test/custom/")
+    assert provider.base_url == "https://example.test/custom"
+
+    try:
+        BinanceProvider(base_url="not-a-valid-url")
+        raised = False
+    except ValueError:
+        raised = True
+
+    assert raised

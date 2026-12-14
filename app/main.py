@@ -9,6 +9,7 @@ from app.database.models import (
     initialize_position_database,
 )
 from app.market.binance import BinanceProvider
+from app.market.gateio import GateIoProvider
 from app.market.collector import MarketCollector
 from app.market.warmup import MarketWarmup
 from app.strategy.engine import StrategyEngine
@@ -71,7 +72,10 @@ async def main() -> None:
 
         logging.info("Deferred execution is ENABLED (defer_execution=True)")
 
-    provider = BinanceProvider()
+    if settings.market_data_provider == "gateio":
+        provider = GateIoProvider()
+    else:
+        provider = BinanceProvider()
 
     warmup = MarketWarmup(
         provider=provider,

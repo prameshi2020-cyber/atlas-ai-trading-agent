@@ -24,6 +24,10 @@ DEFAULT_CLAUDE_MODEL = "claude-fable-5-1"
 # Deferred (strict next-candle) execution is opt-in. It must stay False until
 # production activation is explicitly authorised.
 DEFAULT_DEFER_EXECUTION = False
+DEFAULT_BINANCE_BASE_URL = "https://api.binance.us"
+DEFAULT_MARKET_DATA_PROVIDER = "binance"
+DEFAULT_GATEIO_BASE_URL = "https://api.gateio.ws"
+SUPPORTED_MARKET_DATA_PROVIDERS = ("binance", "gateio")
 
 _SYMBOL_PATTERN = re.compile(r"^[A-Z0-9]+$")
 _INTEGER_PATTERN = re.compile(r"^[+-]?\d+$")
@@ -108,6 +112,45 @@ def parse_environment(value: Any) -> str:
     return environment
 
 
+def parse_binance_base_url(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"binance_base_url must be a string, got {type(value).__name__}")
+    url = value.strip().rstrip("/")
+    if not url:
+        raise ValueError("binance_base_url cannot be empty")
+    if not (url.startswith("https://") or url.startswith("http://")):
+        raise ValueError(f"binance_base_url must start with 'https://' or 'http://', got {value!r}")
+    remainder = url.split("://", 1)[1]
+    if not remainder or any(ch.isspace() for ch in url):
+        raise ValueError(f"binance_base_url must be a valid base URL without whitespace, got {value!r}")
+    return url
+
+
+def parse_market_data_provider(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"market_data_provider must be a string, got {type(value).__name__}")
+    provider = value.strip().lower()
+    if provider not in SUPPORTED_MARKET_DATA_PROVIDERS:
+        raise ValueError(
+            f"Unsupported market_data_provider {value!r}; expected one of {SUPPORTED_MARKET_DATA_PROVIDERS}"
+        )
+    return provider
+
+
+def parse_gateio_base_url(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"gateio_base_url must be a string, got {type(value).__name__}")
+    url = value.strip().rstrip("/")
+    if not url:
+        raise ValueError("gateio_base_url cannot be empty")
+    if not (url.startswith("https://") or url.startswith("http://")):
+        raise ValueError(f"gateio_base_url must start with 'https://' or 'http://', got {value!r}")
+    remainder = url.split("://", 1)[1]
+    if not remainder or any(ch.isspace() for ch in url):
+        raise ValueError(f"gateio_base_url must be a valid base URL without whitespace, got {value!r}")
+    return url
+
+
 # --- backends ------------------------------------------------------------------------
 
 try:
@@ -128,6 +171,15 @@ except ImportError:
             self.symbols = parse_symbols(os.getenv("SYMBOLS", list(DEFAULT_SYMBOLS)))
             self.claude_model = parse_claude_model(os.getenv("CLAUDE_MODEL", DEFAULT_CLAUDE_MODEL))
             self.defer_execution = parse_defer_execution(os.getenv("DEFER_EXECUTION", DEFAULT_DEFER_EXECUTION))
+            self.binance_base_url = parse_binance_base_url(
+                os.getenv("BINANCE_BASE_URL", DEFAULT_BINANCE_BASE_URL)
+            )
+            self.market_data_provider = parse_market_data_provider(
+                os.getenv("MARKET_DATA_PROVIDER", DEFAULT_MARKET_DATA_PROVIDER)
+            )
+            self.gateio_base_url = parse_gateio_base_url(
+                os.getenv("GATEIO_BASE_URL", DEFAULT_GATEIO_BASE_URL)
+            )
 
 else:
     SETTINGS_BACKEND = "pydantic-settings"
@@ -140,6 +192,9 @@ else:
         symbols: Annotated[list[str], NoDecode] = list(DEFAULT_SYMBOLS)
         claude_model: str = DEFAULT_CLAUDE_MODEL
         defer_execution: bool = DEFAULT_DEFER_EXECUTION
+        binance_base_url: str = DEFAULT_BINANCE_BASE_URL
+        market_data_provider: str = DEFAULT_MARKET_DATA_PROVIDER
+        gateio_base_url: str = DEFAULT_GATEIO_BASE_URL
 
         model_config = SettingsConfigDict(
             env_file=".env",
@@ -176,6 +231,21 @@ else:
         @classmethod
         def _validate_defer_execution(cls, value: Any) -> bool:
             return parse_defer_execution(value)
+
+        @field_validator("binance_base_url", mode="before")
+        @classmethod
+        def _validate_binance_base_url(cls, value: Any) -> str:
+            return parse_binance_base_url(value)
+
+        @field_validator("market_data_provider", mode="before")
+        @classmethod
+        def _validate_market_data_provider(cls, value: Any) -> str:
+            return parse_market_data_provider(value)
+
+        @field_validator("gateio_base_url", mode="before")
+        @classmethod
+        def _validate_gateio_base_url(cls, value: Any) -> str:
+            return parse_gateio_base_url(value)
 
 
 settings = Settings()
