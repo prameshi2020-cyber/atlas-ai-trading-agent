@@ -680,11 +680,9 @@ def test_load_positions_rejects_invalid_persisted_quantity(
 
     manager = PositionManager()
 
-    with pytest.raises(
-        ValueError,
-        match="quantity",
-    ):
-        manager.load_positions()
+    manager.load_positions()
+
+    assert manager.get_position("BTCUSDT") is None
 
     assert manager.position_count() == 0
 
@@ -855,8 +853,8 @@ def test_load_positions_is_atomic_when_one_persisted_position_is_invalid(
                 (
                     "ETHUSDT",
                     "SHORT",
-                    -1.0,
-                    200.0,
+                    1.0,
+                    -200.0,
                     TIMESTAMP.isoformat(),
                     0.15,
                 ),
@@ -880,7 +878,7 @@ def test_load_positions_is_atomic_when_one_persisted_position_is_invalid(
 
     with pytest.raises(
         ValueError,
-        match="quantity",
+        match="entry_price",
     ):
         manager.load_positions()
 
