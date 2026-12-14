@@ -118,6 +118,50 @@ Offline analytics over local closed-trade exports: win/loss/breakeven counts, wi
 
 Fail-closed behaviour: empty trade sets, missing/invalid required fields, non-finite values, non-positive quantities or prices, zero/negative initial capital, and missing files all raise instead of producing partial reports.
 
+### 8. `app.analysis.parameter_sensitivity` — parameter neighborhood stability
+
+Evaluates walk-forward out-of-sample stability across deterministic parameter perturbations (0.75× / 1.0× / 1.25× of the family's base parameters) for one strategy family on one instrument, and classifies the neighborhood:
+
+- **ROBUST** — ≥75% of perturbed points keep an OOS pass rate ≥50%.
+- **MODERATE** — ≥50% of points keep an OOS pass rate ≥50%.
+- **FRAGILE** — below 50%; the base parameter edge does not survive its neighborhood.
+
+Also reports Sharpe dispersion and return dispersion (population std-dev across neighbors) when at least two finite samples exist.
+
+| Flag | Required | Description |
+| --- | --- | --- |
+| `--symbol SYMBOL` | yes | Instrument symbol. |
+| `--asset-class CLASS` | yes | One of `CRYPTO`, `FX`, `GOLD`, `STOCKS`. |
+| `--timeframe TF` | no (default `1m`) | Native timeframe of input files. |
+| `--files PATH1[,PATH2...]` | yes | Ordered local `.csv`/`.json` OHLCV chunks; database extensions refused. |
+| `--resample-to TF` | no | Optional causal resample target (e.g. `5m`, `15m`, `1h`). |
+| `--sort-timestamps` | no | Sort rows ascending before stitching. |
+| `--strategy-family FAMILY` | no (default `trend_breakout`) | One of `trend_breakout`, `mean_reversion`, `momentum_pullback`. |
+| `--format markdown\|json` | no (default `markdown`) | Output rendering; JSON strict (`allow_nan=False`). |
+| `--output PATH` | no | Write report to file; database extensions refused. |
+
+Fail-closed: unknown strategy family, failed data-quality gate, insufficient post-warmup bars (fewer than `train_bars + test_bars`, including after resampling), and database-suffixed paths all raise.
+
+PowerShell 7 examples:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.analysis.parameter_sensitivity `
+  --symbol BTCUSDT --asset-class CRYPTO --timeframe 1h `
+  --files "data/research/btcusdt_1h.csv" `
+  --strategy-family trend_breakout `
+  --format markdown
+```
+
+```powershell
+.\.venv\Scripts\python.exe -m app.analysis.parameter_sensitivity `
+  --symbol XAUUSD --asset-class GOLD --timeframe 1m `
+  --files "data/research/xauusd_1m.csv" `
+  --resample-to 1h --sort-timestamps `
+  --strategy-family mean_reversion `
+  --format json `
+  --output "reports/xauusd_sensitivity.json"
+```
+
 ---
 
 ## Closed-trade CSV / JSON schema (for `journal_analytics`)

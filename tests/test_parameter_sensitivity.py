@@ -221,3 +221,52 @@ def test_parameter_sensitivity_cli_fail_closed(tmp_path: Path, capsys) -> None:
             "--symbol", "BTCUSDT", "--asset-class", "CRYPTO", "--timeframe", "1m",
             "--files", str(tiny_csv),
         ])
+
+
+def test_parameter_sensitivity_cli_resample_and_sort(tmp_path: Path, capsys) -> None:
+    """--resample-to / --sort-timestamps work end-to-end; still fail closed when
+    resampled bars fall below the walk-forward minimum."""
+    from app.analysis.resampler import resample_ohlcv
+
+    csv_path = tmp_path / "btc_1m.csv"
+    _make_frame(720, base=50000.0, amp=80.0).to_csv(csv_path, index=False)
+
+    # Sanity: resampling 720 1m bars to 5m yields enough complete buckets
+    # for train_bars=60 + test_bars=20 after warm-up.
+    probe = resample_ohlcv(
+        _make_frame(720, base=50000.0, amp=80.0),
+        source_timeframe="1m",
+        target_timeframe="5m",
+        require_complete_buckets=True,
+    )
+    assert probe.frame.shape[0] >= 100
+
+    argv = [
+        "--symbol", "BTCUSDT",
+        "--asset-class", "CRYPTO",
+        "--timeframe", "1m",
+        "--files", str(csv_path),
+        "--resample-to", "5m",
+        "--sort-timestamps",
+        "--strategy-family", "trend_breakout",
+        "--format", "markdown",
+    ]
+    assert cli_main(argv) == 0
+    md = capsys.readouterr().out
+    assert "# ATLAS Parameter Sensitivity Analysis" in md
+    assert "5m" in md
+
+    # Resampled data too short for the walk-forward minimum fails closed.
+    short_csv = tmp_path / "short_1m.csv"
+    _make_frame(240, base=50000.0, amp=80.0).to_csv(short_csv, index=False)
+    with pytest.raises(ValueError):
+        cli_main(
+            [
+                "--symbol", "BTCUSDT",
+                "--asset-class", "CRYPTO",
+                "--timeframe", "1m",
+                "--files", str(short_csv),
+                "--resample-to", "30m",
+                "--sort-timestamps",
+            ]
+        )

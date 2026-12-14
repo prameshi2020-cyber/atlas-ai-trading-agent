@@ -80,7 +80,10 @@ _BASE_PARAMS: dict[str, dict[str, Any]] = {
 
 
 def _reject_db_path(path: Path, *, label: str) -> None:
-    if path.suffix.lower() in FORBIDDEN_DB_SUFFIXES or path.name.lower() in FORBIDDEN_DB_NAMES:
+    if (
+        path.suffix.lower() in FORBIDDEN_DB_SUFFIXES
+        or path.name.lower() in FORBIDDEN_DB_NAMES
+    ):
         raise ValueError(f"refusing to use database path as {label}: {path}")
 
 
@@ -110,7 +113,9 @@ class ParameterPointResult:
             "passed_windows": self.passed_windows,
             "oos_pass_rate_pct": round(self.oos_pass_rate_pct, 4),
             "oos_return_pct": round(self.oos_return_pct, 4),
-            "oos_sharpe": round(self.oos_sharpe, 4) if self.oos_sharpe is not None else None,
+            "oos_sharpe": round(self.oos_sharpe, 4)
+            if self.oos_sharpe is not None
+            else None,
             "oos_max_drawdown_pct": round(self.oos_max_drawdown_pct, 4),
         }
 
@@ -145,7 +150,9 @@ class ParameterSensitivityReport:
                 "neighbor_count": self.neighbor_count,
                 "pass_ratio_pct": round(self.pass_ratio_pct, 4),
                 "sharpe_dispersion": (
-                    round(self.sharpe_dispersion, 4) if self.sharpe_dispersion is not None else None
+                    round(self.sharpe_dispersion, 4)
+                    if self.sharpe_dispersion is not None
+                    else None
                 ),
                 "return_dispersion_pct": (
                     round(self.return_dispersion_pct, 4)
@@ -242,7 +249,9 @@ def _evaluate_point(
         passed_windows=wf_result.passed_windows,
         oos_pass_rate_pct=wf_result.oos_pass_rate_pct,
         oos_return_pct=wf_result.aggregate_oos_return_pct,
-        oos_sharpe=(sum(sharpe_samples) / len(sharpe_samples)) if sharpe_samples else None,
+        oos_sharpe=(sum(sharpe_samples) / len(sharpe_samples))
+        if sharpe_samples
+        else None,
         oos_max_drawdown_pct=max_dd,
     )
 
@@ -263,7 +272,9 @@ def run_parameter_sensitivity(
         raise TypeError("bundle must be a MultiAssetHistoryBundle")
     if not bundle.quality.passed:
         issues = ", ".join(bundle.quality.issues) or "data quality gate failed"
-        raise ValueError(f"bundle for {bundle.spec.symbol} failed data quality check: {issues}")
+        raise ValueError(
+            f"bundle for {bundle.spec.symbol} failed data quality check: {issues}"
+        )
     if strategy_family not in _STRATEGY_CLASSES:
         raise ValueError(
             f"unsupported strategy_family {strategy_family!r}; expected one of {sorted(_STRATEGY_CLASSES)}"
@@ -344,18 +355,34 @@ def main(argv: Sequence[str] | None = None) -> int:
         prog="python -m app.analysis.parameter_sensitivity",
         description="ATLAS read-only parameter sensitivity analysis CLI.",
     )
-    parser.add_argument("--symbol", required=True, help="Instrument symbol, e.g. BTCUSDT.")
+    parser.add_argument(
+        "--symbol", required=True, help="Instrument symbol, e.g. BTCUSDT."
+    )
     parser.add_argument(
         "--asset-class",
         required=True,
         choices=VALID_ASSET_CLASSES,
         help="Asset class (CRYPTO, FX, GOLD, STOCKS).",
     )
-    parser.add_argument("--timeframe", default="1m", help="Native timeframe of input files (default: 1m).")
+    parser.add_argument(
+        "--timeframe",
+        default="1m",
+        help="Native timeframe of input files (default: 1m).",
+    )
     parser.add_argument(
         "--files",
         required=True,
         help="Comma-separated paths to ordered local .csv or .json OHLCV files.",
+    )
+    parser.add_argument(
+        "--resample-to",
+        default=None,
+        help="Optional target timeframe (e.g. 5m, 15m, 1h).",
+    )
+    parser.add_argument(
+        "--sort-timestamps",
+        action="store_true",
+        help="Sort rows by timestamp ascending before stitching.",
     )
     parser.add_argument(
         "--strategy-family",
@@ -389,7 +416,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         native_timeframe=args.timeframe,
         provider="local_file",
     )
-    bundle = load_multi_asset_bundle_from_files(spec=spec, file_paths=raw_files)
+    bundle = load_multi_asset_bundle_from_files(
+        spec=spec,
+        file_paths=raw_files,
+        resample_to=args.resample_to,
+        sort_timestamps=args.sort_timestamps,
+    )
 
     report = run_parameter_sensitivity(bundle, strategy_family=args.strategy_family)
 
