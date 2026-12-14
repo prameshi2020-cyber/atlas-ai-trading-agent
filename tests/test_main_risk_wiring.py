@@ -13,7 +13,7 @@ def _patch_runtime_entrypoints(monkeypatch, captured: dict) -> None:
     monkeypatch.setattr(app_main, "initialize_pending_intents_database", lambda: None)
 
     def fake_create_engine(**kwargs):
-        captured.update(kwargs)
+        captured["engine"] = kwargs
         return SimpleNamespace(
             broker=SimpleNamespace(),
             position_manager=SimpleNamespace(),
@@ -28,7 +28,7 @@ def _patch_runtime_entrypoints(monkeypatch, captured: dict) -> None:
 
     class DummyOrchestrator:
         def __init__(self, **kwargs):
-            pass
+            captured["orchestrator"] = kwargs
 
         async def run(self):
             return None
@@ -38,7 +38,7 @@ def _patch_runtime_entrypoints(monkeypatch, captured: dict) -> None:
     monkeypatch.setattr(app_main, "TradingOrchestrator", DummyOrchestrator)
 
 
-def test_main_passes_configured_risk_and_fee_settings_to_engine(monkeypatch):
+def test_main_passes_configured_risk_fee_and_strategy_settings(monkeypatch):
     captured: dict = {}
     _patch_runtime_entrypoints(monkeypatch, captured)
     monkeypatch.setattr(
@@ -57,20 +57,38 @@ def test_main_passes_configured_risk_and_fee_settings_to_engine(monkeypatch):
             max_concurrent_positions=2,
             minimum_position_size=0.005,
             paper_fee_rate=0.0005,
+            strategy_fast_period=9,
+            strategy_slow_period=21,
+            strategy_atr_period=14,
+            strategy_minimum_atr=0.25,
+            stop_atr_multiplier=2.5,
         ),
     )
 
     asyncio.run(app_main.main())
 
-    assert captured["initial_cash"] == 10_000.0
-    assert captured["fee_rate"] == 0.0005
-    rc = captured["risk_config"]
+    engine_kwargs = captured["engine"]
+    assert engine_kwargs["initial_cash"] == 10_000.0
+    assert engine_kwargs["fee_rate"] == 0.0005
+    rc = engine_kwargs["risk_config"]
     assert rc.risk_per_trade == 0.015
     assert rc.maximum_position_pct == 0.20
     assert rc.daily_loss_limit_pct == 0.04
     assert rc.max_drawdown_pct == 0.12
     assert rc.max_concurrent_positions == 2
     assert rc.minimum_position_size == 0.005
+
+    orch_kwargs = captured["orchestrator"]
+    runner = orch_kwargs["trading_service"].coordinator.runner
+    assert runner.stop_policy.atr_multiplier == 2.5
+
+    strategies = orch_kwargs["strategies"]
+    assert set(strategies.keys()) == {"BTCUSDT", "PAXGUSDT"}
+    btc_strategy = strategies["BTCUSDT"]
+    assert btc_strategy.fast_period == 9
+    assert btc_strategy.slow_period == 21
+    assert btc_strategy.atr_period == 14
+    assert btc_strategy.minimum_atr == 0.25
 
 
 def test_main_falls_back_to_defaults_on_minimal_settings_stub(monkeypatch):
@@ -89,12 +107,23 @@ def test_main_falls_back_to_defaults_on_minimal_settings_stub(monkeypatch):
 
     asyncio.run(app_main.main())
 
-    assert captured["initial_cash"] == 10_000.0
-    assert captured["fee_rate"] == 0.001
-    rc = captured["risk_config"]
+    engine_kwargs = captured["engine"]
+    assert engine_kwargs["initial_cash"] == 10_000.0
+    assert engine_kwargs["fee_rate"] == 0.001
+    rc = engine_kwargs["risk_config"]
     assert rc.risk_per_trade == 0.01
     assert rc.maximum_position_pct == 1.0
     assert rc.daily_loss_limit_pct == 0.03
     assert rc.max_drawdown_pct == 0.10
     assert rc.max_concurrent_positions == 1
     assert rc.minimum_position_size == 0.0
+
+    orch_kwargs = captured["orchestrator"]
+    runner = orch_kwargs["trading_service"].coordinator.runner
+    assert runner.stop_policy.atr_multiplier == 1.5
+
+    btc_strategy = orch_kwargs["strategies"]["BTCUSDT"]
+    assert btc_strategy.fast_period == 3
+    assert btc_strategy.slow_period == 5
+    assert btc_strategy.atr_period == 3
+    assert btc_strategy.minimum_atr == 0.0

@@ -10,6 +10,11 @@ from app.config.settings import (
     DEFAULT_MINIMUM_POSITION_SIZE,
     DEFAULT_PAPER_FEE_RATE,
     DEFAULT_RISK_PER_TRADE,
+    DEFAULT_STOP_ATR_MULTIPLIER,
+    DEFAULT_STRATEGY_ATR_PERIOD,
+    DEFAULT_STRATEGY_FAST_PERIOD,
+    DEFAULT_STRATEGY_MINIMUM_ATR,
+    DEFAULT_STRATEGY_SLOW_PERIOD,
     settings,
 )
 from app.database.models import (
@@ -139,7 +144,9 @@ async def main() -> None:
     runner = PaperTradingRunner(
         execution_engine=engine,
         stop_policy=StopPolicy(
-            atr_multiplier=1.5,
+            atr_multiplier=getattr(
+                settings, "stop_atr_multiplier", DEFAULT_STOP_ATR_MULTIPLIER
+            ),
         ),
         defer_execution=settings.defer_execution,
     )
@@ -152,12 +159,25 @@ async def main() -> None:
         coordinator=coordinator,
     )
 
+    fast_period = getattr(
+        settings, "strategy_fast_period", DEFAULT_STRATEGY_FAST_PERIOD
+    )
+    slow_period = getattr(
+        settings, "strategy_slow_period", DEFAULT_STRATEGY_SLOW_PERIOD
+    )
+    atr_period = getattr(
+        settings, "strategy_atr_period", DEFAULT_STRATEGY_ATR_PERIOD
+    )
+    minimum_atr = getattr(
+        settings, "strategy_minimum_atr", DEFAULT_STRATEGY_MINIMUM_ATR
+    )
+
     strategies = {
         symbol: StrategyEngine(
-            fast_period=3,
-            slow_period=5,
-            atr_period=3,
-            minimum_atr=0.0,
+            fast_period=fast_period,
+            slow_period=slow_period,
+            atr_period=atr_period,
+            minimum_atr=minimum_atr,
         )
         for symbol in settings.symbols
     }

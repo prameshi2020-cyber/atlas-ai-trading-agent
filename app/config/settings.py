@@ -36,6 +36,11 @@ DEFAULT_MAX_DRAWDOWN_PCT = 0.10
 DEFAULT_MAX_CONCURRENT_POSITIONS = 1
 DEFAULT_MINIMUM_POSITION_SIZE = 0.0
 DEFAULT_PAPER_FEE_RATE = 0.001
+DEFAULT_STRATEGY_FAST_PERIOD = 3
+DEFAULT_STRATEGY_SLOW_PERIOD = 5
+DEFAULT_STRATEGY_ATR_PERIOD = 3
+DEFAULT_STRATEGY_MINIMUM_ATR = 0.0
+DEFAULT_STOP_ATR_MULTIPLIER = 1.5
 
 _SYMBOL_PATTERN = re.compile(r"^[A-Z0-9]+$")
 _INTEGER_PATTERN = re.compile(r"^[+-]?\d+$")
@@ -232,10 +237,55 @@ def parse_paper_fee_rate(value: Any) -> float:
     return _parse_non_negative_float("paper_fee_rate", value)
 
 
+def _parse_positive_int(name: str, value: Any, *, minimum: int = 1) -> int:
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be an integer >= {minimum}, got {value!r}")
+    if isinstance(value, int):
+        number = value
+    else:
+        text = str(value).strip()
+        if not _INTEGER_PATTERN.match(text):
+            raise ValueError(f"{name} must be an integer >= {minimum}, got {value!r}")
+        number = int(text)
+    if number < minimum:
+        raise ValueError(f"{name} must be an integer >= {minimum}, got {value!r}")
+    return number
+
+
+def parse_strategy_fast_period(value: Any) -> int:
+    return _parse_positive_int("strategy_fast_period", value, minimum=1)
+
+
+def parse_strategy_slow_period(value: Any) -> int:
+    return _parse_positive_int("strategy_slow_period", value, minimum=2)
+
+
+def parse_strategy_atr_period(value: Any) -> int:
+    return _parse_positive_int("strategy_atr_period", value, minimum=1)
+
+
+def parse_strategy_minimum_atr(value: Any) -> float:
+    return _parse_non_negative_float("strategy_minimum_atr", value)
+
+
+def parse_stop_atr_multiplier(value: Any) -> float:
+    number = _parse_finite_float("stop_atr_multiplier", value)
+    if number <= 0.0:
+        raise ValueError(f"stop_atr_multiplier must be > 0, got {value!r}")
+    return number
+
+
+def _validate_strategy_periods(fast_period: int, slow_period: int) -> None:
+    if fast_period >= slow_period:
+        raise ValueError(
+            f"strategy_fast_period ({fast_period}) must be smaller than strategy_slow_period ({slow_period})"
+        )
+
+
 # --- backends ------------------------------------------------------------------------
 
 try:
-    from pydantic import field_validator
+    from pydantic import field_validator, model_validator
     from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 except ImportError:
     SETTINGS_BACKEND = "fallback"
@@ -282,6 +332,25 @@ except ImportError:
             self.paper_fee_rate = parse_paper_fee_rate(
                 os.getenv("PAPER_FEE_RATE", DEFAULT_PAPER_FEE_RATE)
             )
+            self.strategy_fast_period = parse_strategy_fast_period(
+                os.getenv("STRATEGY_FAST_PERIOD", DEFAULT_STRATEGY_FAST_PERIOD)
+            )
+            self.strategy_slow_period = parse_strategy_slow_period(
+                os.getenv("STRATEGY_SLOW_PERIOD", DEFAULT_STRATEGY_SLOW_PERIOD)
+            )
+            _validate_strategy_periods(
+                self.strategy_fast_period,
+                self.strategy_slow_period,
+            )
+            self.strategy_atr_period = parse_strategy_atr_period(
+                os.getenv("STRATEGY_ATR_PERIOD", DEFAULT_STRATEGY_ATR_PERIOD)
+            )
+            self.strategy_minimum_atr = parse_strategy_minimum_atr(
+                os.getenv("STRATEGY_MINIMUM_ATR", DEFAULT_STRATEGY_MINIMUM_ATR)
+            )
+            self.stop_atr_multiplier = parse_stop_atr_multiplier(
+                os.getenv("STOP_ATR_MULTIPLIER", DEFAULT_STOP_ATR_MULTIPLIER)
+            )
 
 else:
     SETTINGS_BACKEND = "pydantic-settings"
@@ -304,6 +373,11 @@ else:
         max_concurrent_positions: int = DEFAULT_MAX_CONCURRENT_POSITIONS
         minimum_position_size: float = DEFAULT_MINIMUM_POSITION_SIZE
         paper_fee_rate: float = DEFAULT_PAPER_FEE_RATE
+        strategy_fast_period: int = DEFAULT_STRATEGY_FAST_PERIOD
+        strategy_slow_period: int = DEFAULT_STRATEGY_SLOW_PERIOD
+        strategy_atr_period: int = DEFAULT_STRATEGY_ATR_PERIOD
+        strategy_minimum_atr: float = DEFAULT_STRATEGY_MINIMUM_ATR
+        stop_atr_multiplier: float = DEFAULT_STOP_ATR_MULTIPLIER
 
         model_config = SettingsConfigDict(
             env_file=".env",
@@ -390,6 +464,39 @@ else:
         @classmethod
         def _validate_paper_fee_rate(cls, value: Any) -> float:
             return parse_paper_fee_rate(value)
+
+        @field_validator("strategy_fast_period", mode="before")
+        @classmethod
+        def _validate_strategy_fast_period(cls, value: Any) -> int:
+            return parse_strategy_fast_period(value)
+
+        @field_validator("strategy_slow_period", mode="before")
+        @classmethod
+        def _validate_strategy_slow_period(cls, value: Any) -> int:
+            return parse_strategy_slow_period(value)
+
+        @field_validator("strategy_atr_period", mode="before")
+        @classmethod
+        def _validate_strategy_atr_period(cls, value: Any) -> int:
+            return parse_strategy_atr_period(value)
+
+        @field_validator("strategy_minimum_atr", mode="before")
+        @classmethod
+        def _validate_strategy_minimum_atr(cls, value: Any) -> float:
+            return parse_strategy_minimum_atr(value)
+
+        @field_validator("stop_atr_multiplier", mode="before")
+        @classmethod
+        def _validate_stop_atr_multiplier(cls, value: Any) -> float:
+            return parse_stop_atr_multiplier(value)
+
+        @model_validator(mode="after")
+        def _validate_strategy_period_order(self) -> "Settings":
+            _validate_strategy_periods(
+                self.strategy_fast_period,
+                self.strategy_slow_period,
+            )
+            return self
 
 
 settings = Settings()

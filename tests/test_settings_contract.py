@@ -42,6 +42,11 @@ ENV_KEYS = (
     "MAX_CONCURRENT_POSITIONS",
     "MINIMUM_POSITION_SIZE",
     "PAPER_FEE_RATE",
+    "STRATEGY_FAST_PERIOD",
+    "STRATEGY_SLOW_PERIOD",
+    "STRATEGY_ATR_PERIOD",
+    "STRATEGY_MINIMUM_ATR",
+    "STOP_ATR_MULTIPLIER",
 )
 BACKENDS = ("pydantic-settings", "fallback")
 
@@ -125,6 +130,11 @@ def test_defaults_are_identical_across_backends(make_settings):
     assert s.max_concurrent_positions == 1
     assert s.minimum_position_size == 0.0
     assert s.paper_fee_rate == 0.001
+    assert s.strategy_fast_period == 3
+    assert s.strategy_slow_period == 5
+    assert s.strategy_atr_period == 3
+    assert s.strategy_minimum_atr == 0.0
+    assert s.stop_atr_multiplier == 1.5
 
 
 # --- SYMBOLS ------------------------------------------------------------------
@@ -356,5 +366,65 @@ def test_invalid_max_concurrent_positions_is_rejected(make_settings, raw):
 )
 @pytest.mark.parametrize("raw", ["-0.0001", "-1", "nan", "inf", "-inf", "", "   ", "false", "abc"])
 def test_invalid_non_negative_float_settings_are_rejected(make_settings, env_key, raw):
+    with pytest.raises(ValueError):
+        make_settings(**{env_key: raw})
+
+
+# --- STRATEGY & STOP POLICY SETTINGS ------------------------------------------------
+
+
+def test_strategy_and_stop_settings_parse_valid_values(make_settings):
+    s = make_settings(
+        STRATEGY_FAST_PERIOD=" 9 ",
+        STRATEGY_SLOW_PERIOD="21",
+        STRATEGY_ATR_PERIOD="14",
+        STRATEGY_MINIMUM_ATR="0.25",
+        STOP_ATR_MULTIPLIER="2.5",
+    )
+
+    assert s.strategy_fast_period == 9
+    assert s.strategy_slow_period == 21
+    assert s.strategy_atr_period == 14
+    assert s.strategy_minimum_atr == 0.25
+    assert s.stop_atr_multiplier == 2.5
+
+
+@pytest.mark.parametrize(
+    "fast_raw, slow_raw",
+    [
+        ("5", "5"),
+        ("8", "5"),
+        ("21", "9"),
+    ],
+)
+def test_strategy_fast_period_must_be_smaller_than_slow_period(make_settings, fast_raw, slow_raw):
+    with pytest.raises(ValueError):
+        make_settings(STRATEGY_FAST_PERIOD=fast_raw, STRATEGY_SLOW_PERIOD=slow_raw)
+
+
+@pytest.mark.parametrize(
+    "env_key, raw",
+    [
+        ("STRATEGY_FAST_PERIOD", "0"),
+        ("STRATEGY_FAST_PERIOD", "-2"),
+        ("STRATEGY_FAST_PERIOD", "1.5"),
+        ("STRATEGY_FAST_PERIOD", "true"),
+        ("STRATEGY_SLOW_PERIOD", "1"),
+        ("STRATEGY_SLOW_PERIOD", "0"),
+        ("STRATEGY_SLOW_PERIOD", "2.5"),
+        ("STRATEGY_ATR_PERIOD", "0"),
+        ("STRATEGY_ATR_PERIOD", "-1"),
+        ("STRATEGY_ATR_PERIOD", "false"),
+        ("STRATEGY_MINIMUM_ATR", "-0.1"),
+        ("STRATEGY_MINIMUM_ATR", "nan"),
+        ("STRATEGY_MINIMUM_ATR", "inf"),
+        ("STOP_ATR_MULTIPLIER", "0"),
+        ("STOP_ATR_MULTIPLIER", "-1.5"),
+        ("STOP_ATR_MULTIPLIER", "nan"),
+        ("STOP_ATR_MULTIPLIER", "inf"),
+        ("STOP_ATR_MULTIPLIER", "true"),
+    ],
+)
+def test_invalid_strategy_and_stop_settings_are_rejected(make_settings, env_key, raw):
     with pytest.raises(ValueError):
         make_settings(**{env_key: raw})
