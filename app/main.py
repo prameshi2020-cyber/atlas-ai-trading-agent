@@ -1,4 +1,5 @@
 import asyncio
+from datetime import timedelta
 import logging
 
 from app.config.settings import (
@@ -83,6 +84,9 @@ async def main() -> None:
         initial_cash=10_000.0,
         fee_rate=getattr(settings, "paper_fee_rate", DEFAULT_PAPER_FEE_RATE),
         risk_config=risk_config,
+        max_mark_age=timedelta(
+            seconds=max(settings.market_poll_interval_seconds * 2, 120)
+        ),
     )
 
     if settings.defer_execution:
