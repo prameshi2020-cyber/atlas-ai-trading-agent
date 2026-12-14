@@ -94,10 +94,10 @@ class TradingOrchestrator:
         Execute exactly one market/trading cycle.
         """
 
+        await self.collector.collect_once()
+
         if timestamp is None:
             timestamp = datetime.now(timezone.utc)
-
-        await self.collector.collect_once()
 
         results: dict[str, RunnerResult] = {}
 
