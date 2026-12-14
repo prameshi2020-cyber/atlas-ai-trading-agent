@@ -21,20 +21,30 @@ def _resolve_fee_pct(
     return 0.0
 
 
+def _resolve_buy_effective_price(
+    *,
+    entry_price: float,
+    slippage_bps: float,
+) -> float:
+    if slippage_bps == 0.0:
+        return float(entry_price)
+    return float(entry_price) * (1.0 + float(slippage_bps) / 10_000.0)
+
+
 def _enforce_cash_and_fee_cap(
     *,
     quantity: float,
-    entry_price: float,
+    effective_buy_price: float,
     cash_available: float,
     fee_pct: float,
-    max_iterations: int = 16,
+    max_iterations: int = 32,
 ) -> float:
     if quantity <= 0.0 or not math.isfinite(quantity):
         return 0.0
 
     current = float(quantity)
     for _ in range(max_iterations):
-        notional = current * entry_price
+        notional = current * effective_buy_price
         if not math.isfinite(notional):
             return 0.0
 
@@ -53,7 +63,7 @@ def _enforce_cash_and_fee_cap(
         if not math.isfinite(current) or current <= 0.0:
             return 0.0
 
-    notional = current * entry_price
+    notional = current * effective_buy_price
     fee = notional * fee_pct / 100.0
     total_cost = notional + fee
     if (
@@ -78,6 +88,7 @@ def calculate_position_size(
     fee_rate: float = 0.0,
     fee_pct: float | None = None,
     cash_available: float | None = None,
+    slippage_bps: float = 0.0,
 ) -> tuple[float, float, float]:
     """
     Calculate risk-based position sizing for BUY orders with fee awareness.
@@ -93,6 +104,7 @@ def calculate_position_size(
         maximum_position_pct,
         minimum_position_size,
         fee_rate,
+        slippage_bps,
     )
 
     if not all(
@@ -115,6 +127,8 @@ def calculate_position_size(
         raise ValueError("minimum_position_size cannot be negative")
     if fee_rate < 0:
         raise ValueError("fee_rate cannot be negative")
+    if slippage_bps < 0 or slippage_bps >= 10_000.0:
+        raise ValueError("slippage_bps must be in [0, 10000)")
 
     effective_fee_pct = _resolve_fee_pct(fee_rate=fee_rate, fee_pct=fee_pct)
     effective_fee_rate = effective_fee_pct / 100.0
@@ -144,11 +158,16 @@ def calculate_position_size(
 
     candidates = [raw_quantity, max_quantity]
 
+    effective_buy_price = _resolve_buy_effective_price(
+        entry_price=float(entry_price),
+        slippage_bps=float(slippage_bps),
+    )
+
     if cash_available is not None:
         if cash_available == 0.0:
             return 0.0, risk_amount, 0.0
         cash_quantity = float(cash_available) / (
-            float(entry_price) * (1.0 + effective_fee_rate)
+            effective_buy_price * (1.0 + effective_fee_rate)
         )
         candidates.append(cash_quantity)
 
@@ -157,7 +176,7 @@ def calculate_position_size(
     if cash_available is not None:
         quantity = _enforce_cash_and_fee_cap(
             quantity=quantity,
-            entry_price=float(entry_price),
+            effective_buy_price=effective_buy_price,
             cash_available=float(cash_available),
             fee_pct=effective_fee_pct,
         )

@@ -225,6 +225,7 @@ class ExecutionEngine:
                 fee_rate=self.broker.fee_pct / 100.0,
                 fee_pct=self.broker.fee_pct,
                 cash_available=cash_available,
+                slippage_bps=getattr(self.broker, "slippage_bps", 0.0),
             )
         else:
             decision = self.risk_manager.evaluate_trade(
