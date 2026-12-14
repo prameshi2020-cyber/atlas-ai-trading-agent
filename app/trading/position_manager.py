@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 
+from datetime import datetime, timezone
 from uuid import uuid4
 
 from app.database.models import (
@@ -82,12 +83,19 @@ class PositionManager:
         else:
             side = "SHORT"
 
+        entry_time = result.timestamp
+        if isinstance(entry_time, datetime):
+            if entry_time.tzinfo is None or entry_time.utcoffset() is None:
+                entry_time = entry_time.replace(tzinfo=timezone.utc)
+            else:
+                entry_time = entry_time.astimezone(timezone.utc)
+
         position = Position(
             symbol=result.symbol,
             side=side,
             quantity=result.quantity,
             entry_price=result.execution_price,
-            entry_time=result.timestamp,
+            entry_time=entry_time,
             entry_fee=result.fee,
             stop_price=stop_price,
             trade_id=trade_id,

@@ -59,6 +59,12 @@ class PaperTradingRunner:
                 reason="position already exists",
             )
 
+        if isinstance(timestamp, datetime):
+            if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+                timestamp = timestamp.replace(tzinfo=timezone.utc)
+            else:
+                timestamp = timestamp.astimezone(timezone.utc)
+
         execution = self.execution_engine.open_position(
             symbol=symbol,
             side=side,
@@ -396,12 +402,12 @@ class PaperTradingRunner:
         """
         entry_time = position.entry_time
 
-        if entry_time.tzinfo is None:
-            # A naive entry time (position opened by the legacy path) cannot
-            # be ordered against aware candles; only the latest is safe.
-            scan = candles[-1:]
+        if entry_time.tzinfo is None or entry_time.utcoffset() is None:
+            entry_time = entry_time.replace(tzinfo=timezone.utc)
         else:
-            scan = [c for c in candles if c.timestamp >= entry_time]
+            entry_time = entry_time.astimezone(timezone.utc)
+
+        scan = [c for c in candles if c.timestamp >= entry_time]
 
         for candle in scan:
             if self.stop_policy.is_triggered(
