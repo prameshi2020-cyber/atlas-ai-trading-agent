@@ -342,43 +342,62 @@ class PaperBroker:
             result.quantity * result.execution_price
         )
 
-        if result.side == "BUY":
-            self.cash += notional + result.fee
+        previous_cash = self.cash
+        previous_positions = dict(self.positions)
 
-            current_quantity = self.positions.get(
-                result.symbol,
+        try:
+            if result.side == "BUY":
+                self.cash += notional + result.fee
+
+                current_quantity = self.positions.get(
+                    result.symbol,
+                    0.0,
+                )
+
+                new_quantity = (
+                    current_quantity - result.quantity
+                )
+
+            else:
+                self.cash -= notional - result.fee
+
+                current_quantity = self.positions.get(
+                    result.symbol,
+                    0.0,
+                )
+
+                new_quantity = (
+                    current_quantity + result.quantity
+                )
+
+            if math.isclose(
+                new_quantity,
                 0.0,
+                abs_tol=1e-12,
+            ):
+                self.positions.pop(
+                    result.symbol,
+                    None,
+                )
+            else:
+                self.positions[result.symbol] = new_quantity
+
+            self.save_state(reversed_order_id=result.order_id)
+        except BaseException:
+            self._undo_reverse_in_memory(
+                previous_cash=previous_cash,
+                previous_positions=previous_positions,
             )
+            raise
 
-            new_quantity = (
-                current_quantity - result.quantity
-            )
-
-        else:
-            self.cash -= notional - result.fee
-
-            current_quantity = self.positions.get(
-                result.symbol,
-                0.0,
-            )
-
-            new_quantity = (
-                current_quantity + result.quantity
-            )
-
-        if math.isclose(
-            new_quantity,
-            0.0,
-            abs_tol=1e-12,
-        ):
-            self.positions.pop(
-                result.symbol,
-                None,
-            )
-        else:
-            self.positions[result.symbol] = new_quantity
-
-        self.save_state(reversed_order_id=result.order_id)
+    def _undo_reverse_in_memory(
+        self,
+        *,
+        previous_cash: float,
+        previous_positions: dict[str, float],
+    ) -> None:
+        self.cash = previous_cash
+        self.positions = dict(previous_positions)
 
     def equity(
         self,
