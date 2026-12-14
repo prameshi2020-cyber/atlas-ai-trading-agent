@@ -592,6 +592,110 @@ class PaperBroker:
 
         return total_equity
 
+    def conservative_equity(
+        self,
+        *,
+        mark_prices: Mapping[str, float],
+        slippage_bps: float = 0.0,
+        fee_rate: float = 0.0,
+    ) -> float:
+        if isinstance(self.cash, bool) or not isinstance(
+            self.cash, (int, float)
+        ):
+            raise PortfolioEquityError(
+                f"broker cash must be numeric: {self.cash!r}"
+            )
+
+        if not math.isfinite(self.cash):
+            raise PortfolioEquityError("broker cash must be finite")
+
+        if (
+            isinstance(slippage_bps, bool)
+            or not isinstance(slippage_bps, (int, float))
+            or not math.isfinite(slippage_bps)
+        ):
+            raise PortfolioEquityError(
+                f"slippage_bps must be finite numeric: {slippage_bps!r}"
+            )
+
+        if slippage_bps < 0.0 or slippage_bps >= 10_000.0:
+            raise PortfolioEquityError(
+                f"slippage_bps must be in [0, 10000): {slippage_bps!r}"
+            )
+
+        if (
+            isinstance(fee_rate, bool)
+            or not isinstance(fee_rate, (int, float))
+            or not math.isfinite(fee_rate)
+        ):
+            raise PortfolioEquityError(
+                f"fee_rate must be finite numeric: {fee_rate!r}"
+            )
+
+        if fee_rate < 0.0:
+            raise PortfolioEquityError(
+                f"fee_rate cannot be negative: {fee_rate!r}"
+            )
+
+        s = float(slippage_bps) / 10_000.0
+        f = float(fee_rate)
+        total_equity = float(self.cash)
+
+        for symbol, quantity in self.positions.items():
+            if isinstance(quantity, bool) or not isinstance(
+                quantity, (int, float)
+            ):
+                raise PortfolioEquityError(
+                    f"broker position quantity must be numeric: "
+                    f"{symbol}: {quantity!r}"
+                )
+
+            if not math.isfinite(quantity):
+                raise PortfolioEquityError(
+                    f"broker position quantity must be finite: {symbol}"
+                )
+
+            qty = float(quantity)
+            if math.isclose(qty, 0.0, abs_tol=1e-12):
+                continue
+
+            if symbol not in mark_prices:
+                raise PortfolioEquityError(
+                    f"missing mark price for open position: {symbol}"
+                )
+
+            price = mark_prices[symbol]
+            if (
+                isinstance(price, bool)
+                or not isinstance(price, (int, float))
+                or not math.isfinite(price)
+                or price <= 0
+            ):
+                raise PortfolioEquityError(
+                    f"invalid mark price for {symbol}: {price!r}"
+                )
+
+            mark = float(price)
+            if qty > 0.0:
+                adjusted_value = qty * mark * (1.0 - s) * (1.0 - f)
+            else:
+                abs_qty = abs(qty)
+                adjusted_value = -(abs_qty * mark * (1.0 + s) * (1.0 + f))
+
+            if not math.isfinite(adjusted_value):
+                raise PortfolioEquityError(
+                    f"non-finite conservative value for {symbol}"
+                )
+
+            total_equity += adjusted_value
+
+            if not math.isfinite(total_equity):
+                raise PortfolioEquityError(
+                    "non-finite conservative portfolio equity"
+                )
+
+        return total_equity
+
     def save_state(
         self,
         *,
