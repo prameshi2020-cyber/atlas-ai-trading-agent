@@ -116,6 +116,7 @@ async def test_main_wires_paper_trading_pipeline(monkeypatch):
         initial_cash,
         fee_rate=0.001,
         risk_config=None,
+        max_mark_age=None,
     ):
         created["initial_cash"] = initial_cash
         created["fee_rate"] = fee_rate
@@ -125,6 +126,16 @@ async def test_main_wires_paper_trading_pipeline(monkeypatch):
         events.append("engine_created")
         return engine
 
+    monkeypatch.setattr(
+        main_module.settings,
+        "defer_execution",
+        False,
+    )
+    monkeypatch.setattr(
+        main_module.settings,
+        "market_data_provider",
+        "binance",
+    )
     monkeypatch.setattr(
         main_module,
         "create_paper_trading_engine",
@@ -330,6 +341,7 @@ async def test_main_initializes_all_databases(monkeypatch):
         initial_cash,
         fee_rate=0.001,
         risk_config=None,
+        max_mark_age=None,
     ):
         return object()
 
@@ -352,6 +364,16 @@ async def test_main_initializes_all_databases(monkeypatch):
         main_module,
         "initialize_pending_intents_database",
         fake_initialize_pending_intents_database,
+    )
+    monkeypatch.setattr(
+        main_module.settings,
+        "defer_execution",
+        False,
+    )
+    monkeypatch.setattr(
+        main_module.settings,
+        "market_data_provider",
+        "binance",
     )
     monkeypatch.setattr(
         main_module,
