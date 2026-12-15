@@ -733,9 +733,6 @@ class PaperBroker:
         if not math.isfinite(cash):
             raise ValueError("persisted broker cash must be finite")
 
-        if cash < 0:
-            raise ValueError("persisted broker cash cannot be negative")
-
         for symbol, quantity in positions.items():
             if isinstance(quantity, bool) or not isinstance(
                 quantity, (int, float)
@@ -753,6 +750,11 @@ class PaperBroker:
                 raise ValueError(
                     f"persisted broker quantity cannot be zero: {symbol}"
                 )
+
+        has_open_long = any(quantity > 0.0 for quantity in positions.values())
+
+        if cash < 0 and not has_open_long:
+            raise ValueError("persisted broker cash cannot be negative")
 
         self.cash = cash
         self.positions = positions
@@ -777,9 +779,6 @@ class PaperBroker:
 
         if not math.isfinite(cash):
             raise ValueError("restored broker cash must be finite")
-
-        if cash < 0:
-            raise ValueError("restored broker cash cannot be negative")
 
         # Normalise the snapshot: after a full close the in-memory broker
         # keeps a flat 0.0 entry for that symbol, so a snapshot taken later
@@ -810,6 +809,11 @@ class PaperBroker:
                 continue
 
             normalized[symbol] = quantity
+
+        has_open_long = any(quantity > 0.0 for quantity in normalized.values())
+
+        if cash < 0 and not has_open_long:
+            raise ValueError("restored broker cash cannot be negative")
 
         self.cash = cash
         self.positions = normalized

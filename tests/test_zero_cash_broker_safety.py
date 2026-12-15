@@ -371,14 +371,147 @@ def test_load_state_rejects_non_numeric_persisted_quantity(monkeypatch):
     "bad_cash",
     [-0.01, float("nan"), float("inf"), float("-inf")],
 )
-def test_restore_state_rejects_negative_and_non_finite_cash(bad_cash):
+def test_restore_state_rejects_negative_and_non_finite_cash_without_long(bad_cash):
     broker = PaperBroker(initial_cash=10_000.0, fee_rate=0.001)
-    broker.positions = {"BTCUSDT": 2.0}
+    broker.positions = {"BTCUSDT": -2.0}
 
     with pytest.raises(ValueError):
-        broker.restore_state(cash=bad_cash, positions={"BTCUSDT": 2.0})
+        broker.restore_state(cash=bad_cash, positions={"BTCUSDT": -2.0})
 
     assert broker.cash == pytest.approx(10_000.0)
+
+
+def test_load_state_allows_transient_negative_cash_with_open_long():
+    initialize_paper_broker_database()
+    save_paper_broker_state(cash=-83.02, positions={"BTCUSDT": 0.21})
+
+    restarted = PaperBroker(initial_cash=10_000.0, fee_rate=0.001)
+    assert restarted.load_state() is True
+    assert restarted.cash == pytest.approx(-83.02)
+    assert restarted.positions == {"BTCUSDT": pytest.approx(0.21)}
+
+
+def test_load_state_rejects_negative_cash_with_short_only_positions():
+    initialize_paper_broker_database()
+    save_paper_broker_state(cash=-83.02, positions={"BTCUSDT": -0.21})
+
+    restarted = PaperBroker(initial_cash=10_000.0, fee_rate=0.001)
+    with pytest.raises(ValueError, match="cannot be negative"):
+        restarted.load_state()
+
+
+def test_mid_close_rollback_allows_transient_negative_cash_with_open_long(
+    monkeypatch,
+):
+    initialize_trade_journal()
+    engine = make_engine(cash=10_000.0)
+
+    opened = engine.open_position(
+        symbol="BTCUSDT",
+        side="LONG",
+        entry_price=100.0,
+        stop_price=90.0,
+        timestamp=TS,
+        order_id="neg:open",
+        trade_id="neg",
+    )
+    assert opened.result.success
+
+    # Simulate transient negative cash after a short-cover fee while BTCUSDT LONG remains open.
+    engine.broker.cash = -11.82
+    engine.broker.save_state()
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("journal write error")
+
+    monkeypatch.setattr("app.trading.execution.save_trade", fail)
+
+    with pytest.raises(RuntimeError, match="journal write error"):
+        engine.close_position(
+            symbol="BTCUSDT",
+            exit_price=105.0,
+            timestamp=TS + timedelta(minutes=1),
+            exit_reason="manual",
+            order_id="neg:close",
+        )
+
+    monkeypatch.undo()
+    assert engine.broker.cash == pytest.approx(-11.82)
+    assert engine.broker.positions["BTCUSDT"] == pytest.approx(opened.result.quantity)
+
+
+class _StaticMarkProvider:
+    def get_mark_quote(self, symbol: str, *, evaluation_time):
+        return type("Quote", (), {"price": 100.0, "timestamp": evaluation_time})()
+
+
+def test_long_plus_losing_short_cover_negative_cash_restarts_cleanly():
+    initialize_trade_journal()
+    engine = make_engine(cash=10_000.0)
+    engine.mark_price_provider = _StaticMarkProvider()
+
+    opened_long = engine.open_position(
+        symbol="BTCUSDT",
+        side="LONG",
+        entry_price=100.0,
+        stop_price=90.0,
+        timestamp=TS,
+        order_id="e2e:long",
+        trade_id="e2e_long",
+    )
+    assert opened_long.result.success
+
+    # Deploy remaining cash into BTCUSDT LONG so cash == 0.0 while equity == 10,000.
+    rem = engine.broker.cash
+    top_up = engine.broker.execute(
+        OrderRequest(
+            symbol="BTCUSDT",
+            side="BUY",
+            quantity=rem / (100.0 * 1.001),
+            price=100.0,
+            timestamp=TS,
+        )
+    )
+    assert top_up.success
+    assert engine.broker.cash == pytest.approx(0.0)
+
+    long_pos = engine.position_manager.get_position("BTCUSDT")
+    assert long_pos is not None
+    engine.position_manager.restore_position(
+        replace(long_pos, quantity=engine.broker.positions["BTCUSDT"])
+    )
+
+    # Open a SHORT on ETHUSDT and close it at a slight loss so broker cash becomes negative
+    # while total portfolio equity remains strongly positive (~9,968).
+    opened_short = engine.open_position(
+        symbol="ETHUSDT",
+        side="SHORT",
+        entry_price=100.0,
+        stop_price=105.0,
+        timestamp=TS + timedelta(minutes=1),
+        order_id="e2e:short:open",
+        trade_id="e2e_short",
+    )
+    assert opened_short.result.success
+
+    closed_short = engine.close_position(
+        symbol="ETHUSDT",
+        exit_price=101.0,
+        timestamp=TS + timedelta(minutes=2),
+        exit_reason="stop_loss",
+        order_id="e2e:short:close",
+    )
+    assert closed_short.result.success
+    assert engine.broker.cash < 0.0
+
+    # Persist state and verify full bootstrap restart succeeds without ValueError.
+    save_position(engine.position_manager.get_position("BTCUSDT"))
+    engine.risk_manager.save_state()
+    engine.broker.save_state()
+
+    restarted = create_paper_trading_engine(initial_cash=10_000.0)
+    assert restarted.broker.cash == pytest.approx(engine.broker.cash)
+    assert restarted.broker.positions["BTCUSDT"] > 0.0
 
 
 @pytest.mark.parametrize(
