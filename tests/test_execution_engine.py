@@ -438,7 +438,10 @@ def test_open_position_passes_broker_fee_and_cash_to_risk_decision():
         timestamp=TIMESTAMP,
     )
 
+    assert captured["side"] == "LONG"
     assert captured["fee_rate"] == pytest.approx(0.001)
+    assert captured["fee_pct"] == pytest.approx(0.1)
+    assert captured["slippage_bps"] == pytest.approx(0.0)
     assert captured["cash_available"] == pytest.approx(10_000.0)
 
 
@@ -454,13 +457,21 @@ def test_open_position_long_uses_fee_aware_quantity():
     )
 
     assert execution.result.success is True
-    # risk-limited quantity = 0.01 * 10_000 / 5.0 = 20.0; cash cap is non-binding
-    # (cash_quantity = 10_000/(100*1.001) ~= 99.9 > 20.0)
-    assert execution.result.quantity == pytest.approx(20.0, rel=1e-6)
+    # Phase 3 P2 friction-adjusted stop sizing: unit loss at the stop
+    # includes the round-trip fee, 100*1.001 - 95*0.999 = 5.195, so the
+    # risk-limited quantity is 100 / 5.195 (legacy fee-unaware was 20.0;
+    # the cash cap 10_000/(100*1.001) ~= 99.9 is still non-binding).
+    expected_qty = 100.0 / (100.0 * 1.001 - 95.0 * 0.999)
+    assert execution.result.quantity == pytest.approx(expected_qty, rel=1e-6)
+    assert execution.result.quantity < 20.0
     assert execution.result.quantity <= 10_000.0 / (100.0 * 1.001) + 1e-6
 
 
-def test_open_position_short_does_not_pass_fee_or_cash():
+def test_open_position_short_passes_friction_sizing_without_cash():
+    # Phase 3 P2: SHORT entries pass side/fee/slippage for
+    # friction-adjusted stop sizing, but no cash_available (a SHORT
+    # spends no cash to open and must not need one merely because a
+    # fee is configured).
     engine = make_engine()
 
     captured = {}
@@ -473,7 +484,7 @@ def test_open_position_short_does_not_pass_fee_or_cash():
 
     engine.risk_manager.evaluate_trade = spy
 
-    engine.open_position(
+    execution = engine.open_position(
         symbol="BTCUSDT",
         side="SHORT",
         entry_price=100.0,
@@ -481,8 +492,16 @@ def test_open_position_short_does_not_pass_fee_or_cash():
         timestamp=TIMESTAMP,
     )
 
-    assert "fee_rate" not in captured
-    assert "cash_available" not in captured
+    assert execution.result.success is True
+    assert captured["side"] == "SHORT"
+    assert captured["fee_rate"] == pytest.approx(0.001)
+    assert captured["fee_pct"] == pytest.approx(0.1)
+    assert captured["slippage_bps"] == pytest.approx(0.0)
+    assert captured["cash_available"] is None
+    # Friction-adjusted SHORT quantity: unit loss includes round-trip
+    # fee, 105*1.001 - 100*0.999 = 5.195 -> 100 / 5.195 (< legacy 20.0).
+    expected_qty = 100.0 / (105.0 * 1.001 - 100.0 * 0.999)
+    assert execution.result.quantity == pytest.approx(expected_qty, rel=1e-6)
 
 
 def test_open_position_buy_fits_cash_including_fee():

@@ -89,9 +89,21 @@ def calculate_position_size(
     fee_pct: float | None = None,
     cash_available: float | None = None,
     slippage_bps: float = 0.0,
+    side: str = "LONG",
 ) -> tuple[float, float, float]:
     """
-    Calculate risk-based position sizing for BUY orders with fee awareness.
+    Calculate risk-based position sizing with fee/slippage awareness.
+
+    ``side`` is ``"LONG"`` (default, legacy BUY behaviour) or
+    ``"SHORT"``. When the effective fee rate or slippage is positive,
+    the risk-limited quantity comes from
+    :func:`calculate_friction_adjusted_stop_quantity` so the realized
+    loss at ``stop_price`` — including entry/exit fees and slippage —
+    never exceeds ``equity * risk_per_trade``; with zero fee and zero
+    slippage the legacy ``risk_amount / abs(entry_price - stop_price)``
+    calculation is preserved exactly. ``cash_available`` (the cash +
+    fee affordability cap) is required only for LONG/BUY entries when a
+    fee is set; SHORT entries spend no cash to open.
 
     Returns:
         (quantity, risk_amount, position_notional)
@@ -130,10 +142,20 @@ def calculate_position_size(
     if slippage_bps < 0 or slippage_bps >= 10_000.0:
         raise ValueError("slippage_bps must be in [0, 10000)")
 
+    if not isinstance(side, str):
+        raise ValueError("side must be LONG or SHORT")
+    normalized_side = side.strip().upper()
+    if normalized_side not in ("LONG", "SHORT"):
+        raise ValueError("side must be LONG or SHORT")
+
     effective_fee_pct = _resolve_fee_pct(fee_rate=fee_rate, fee_pct=fee_pct)
     effective_fee_rate = effective_fee_pct / 100.0
 
-    if effective_fee_rate > 0 and cash_available is None:
+    if (
+        effective_fee_rate > 0
+        and cash_available is None
+        and normalized_side == "LONG"
+    ):
         raise ValueError("cash_available is required when fee is set")
 
     if cash_available is not None:
@@ -151,7 +173,18 @@ def calculate_position_size(
         raise ValueError("stop distance must be greater than zero")
 
     risk_amount = float(equity) * float(risk_per_trade)
-    raw_quantity = risk_amount / stop_distance
+    if effective_fee_rate > 0.0 or float(slippage_bps) > 0.0:
+        raw_quantity, _, _ = calculate_friction_adjusted_stop_quantity(
+            equity=float(equity),
+            entry_price=float(entry_price),
+            stop_price=float(stop_price),
+            risk_per_trade=float(risk_per_trade),
+            side=normalized_side,
+            fee_rate=effective_fee_rate,
+            slippage_bps=float(slippage_bps),
+        )
+    else:
+        raw_quantity = risk_amount / stop_distance
 
     max_notional = float(equity) * float(maximum_position_pct)
     max_quantity = max_notional / float(entry_price)

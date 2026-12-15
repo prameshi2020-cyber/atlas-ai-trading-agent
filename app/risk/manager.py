@@ -205,6 +205,7 @@ class RiskManager:
         fee_pct: float | None = None,
         cash_available: float | None = None,
         slippage_bps: float = 0.0,
+        side: str = "LONG",
     ) -> RiskDecision:
 
         self._validate_config()
@@ -248,6 +249,7 @@ class RiskManager:
                     fee_pct=fee_pct,
                     cash_available=cash_available,
                     slippage_bps=slippage_bps,
+                    side=side,
                 )
             )
         except ValueError as exc:

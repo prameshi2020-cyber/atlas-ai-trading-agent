@@ -209,6 +209,12 @@ class ExecutionEngine:
             timestamp=timestamp,
         )
 
+        # Friction-adjusted stop sizing applies to both sides: LONG and
+        # SHORT entries pass side/fee/slippage so the realized loss at
+        # the stop (entry+exit fees and slippage included) stays within
+        # the risk budget. Only LONG/BUY spends cash to open, so only it
+        # passes a cash_available affordability cap; SHORT passes None.
+        cash_available: float | None = None
         if side == "LONG":
             # Short-collateral reservation: a new LONG can never spend
             # cash an open SHORT may need to be bought back (cover cost
@@ -217,23 +223,17 @@ class ExecutionEngine:
                 mark_prices=mark_prices,
             )
 
-            decision = self.risk_manager.evaluate_trade(
-                equity=equity,
-                entry_price=entry_price,
-                stop_price=stop_price,
-                timestamp=timestamp,
-                fee_rate=self.broker.fee_pct / 100.0,
-                fee_pct=self.broker.fee_pct,
-                cash_available=cash_available,
-                slippage_bps=getattr(self.broker, "slippage_bps", 0.0),
-            )
-        else:
-            decision = self.risk_manager.evaluate_trade(
-                equity=equity,
-                entry_price=entry_price,
-                stop_price=stop_price,
-                timestamp=timestamp,
-            )
+        decision = self.risk_manager.evaluate_trade(
+            equity=equity,
+            entry_price=entry_price,
+            stop_price=stop_price,
+            timestamp=timestamp,
+            side=side,
+            fee_rate=self.broker.fee_pct / 100.0,
+            fee_pct=self.broker.fee_pct,
+            cash_available=cash_available,
+            slippage_bps=getattr(self.broker, "slippage_bps", 0.0),
+        )
 
         if not decision.allowed:
             result = ExecutionResult(

@@ -438,21 +438,26 @@ def test_cash_available_zero_returns_zero_negative_raises():
 
 
 def test_minimum_position_size_validation_occurs_after_fee_adjustment():
-    # Fee-adjusted quantity would fall below minimum -> reject
+    # Phase 3 P2: with a (deliberately extreme) 50% fee, the
+    # friction-adjusted stop quantity is the binding cap:
+    # unit loss = 100*1.5 - 99*0.5 = 100.5, risk budget 50 ->
+    # quantity ~= 0.498. That is below minimum_position_size=10.0, so
+    # the post-cap minimum check rejects even though the cash cap
+    # alone would have allowed 4500 / (100*1.5) = 30.0 units.
     quantity, risk_amount, notional = calculate_position_size(
         equity=1_000.0,
         entry_price=100.0,
         stop_price=99.0,
-        risk_per_trade=0.05,  # risk-limited quantity = 50.0
+        risk_per_trade=0.05,  # risk budget = 50.0
         maximum_position_pct=10.0,
         minimum_position_size=10.0,
         fee_rate=0.5,
         cash_available=4_500.0,
     )
 
-    # cash_quantity = 4_500 / (100 * 1.5) = 30.0; raw = 50; min = 10.0 -> accept 30.0
-    assert quantity == pytest.approx(30.0)
-    assert notional == pytest.approx(3_000.0)
+    assert quantity == 0.0
+    assert notional == 0.0
+    assert risk_amount == pytest.approx(50.0)
 
     quantity, risk_amount, notional = calculate_position_size(
         equity=1_000.0,
@@ -465,7 +470,7 @@ def test_minimum_position_size_validation_occurs_after_fee_adjustment():
         cash_available=4_500.0,
     )
 
-    # cash_quantity = 30.0 < minimum_position_size=35.0 -> reject
+    # Friction-adjusted quantity (~0.498) < minimum_position_size=35.0 -> reject
     assert quantity == 0.0
     assert notional == 0.0
 
