@@ -20,6 +20,8 @@ from typing import Annotated, Any
 DEFAULT_ENVIRONMENT = "development"
 DEFAULT_DEBUG = True
 DEFAULT_MARKET_POLL_INTERVAL_SECONDS = 60
+DEFAULT_TIMEFRAME = "1m"
+SUPPORTED_TIMEFRAMES = ("1m", "5m", "15m", "30m", "1h", "4h", "1d")
 DEFAULT_SYMBOLS: tuple[str, ...] = ("BTCUSDT", "ETHUSDT", "SOLUSDT")
 DEFAULT_CLAUDE_MODEL = "claude-fable-5-1"
 # Deferred (strict next-candle) execution is opt-in. It must stay False until
@@ -149,6 +151,17 @@ def parse_market_data_provider(value: Any) -> str:
             f"Unsupported market_data_provider {value!r}; expected one of {SUPPORTED_MARKET_DATA_PROVIDERS}"
         )
     return provider
+
+
+def parse_timeframe(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"timeframe must be a string, got {type(value).__name__}")
+    timeframe = value.strip().lower()
+    if timeframe not in SUPPORTED_TIMEFRAMES:
+        raise ValueError(
+            f"Unsupported timeframe {value!r}; expected one of {SUPPORTED_TIMEFRAMES}"
+        )
+    return timeframe
 
 
 def parse_gateio_base_url(value: Any) -> str:
@@ -310,6 +323,7 @@ except ImportError:
                 os.getenv("MARKET_POLL_INTERVAL_SECONDS", DEFAULT_MARKET_POLL_INTERVAL_SECONDS)
             )
             self.symbols = parse_symbols(os.getenv("SYMBOLS", list(DEFAULT_SYMBOLS)))
+            self.timeframe = parse_timeframe(os.getenv("TIMEFRAME", DEFAULT_TIMEFRAME))
             self.claude_model = parse_claude_model(os.getenv("CLAUDE_MODEL", DEFAULT_CLAUDE_MODEL))
             self.defer_execution = parse_defer_execution(os.getenv("DEFER_EXECUTION", DEFAULT_DEFER_EXECUTION))
             self.binance_base_url = parse_binance_base_url(
@@ -374,6 +388,7 @@ else:
         market_poll_interval_seconds: int = DEFAULT_MARKET_POLL_INTERVAL_SECONDS
         # NoDecode: pydantic-settings must not JSON-decode SYMBOLS; the shared CSV parser owns it.
         symbols: Annotated[list[str], NoDecode] = list(DEFAULT_SYMBOLS)
+        timeframe: str = DEFAULT_TIMEFRAME
         claude_model: str = DEFAULT_CLAUDE_MODEL
         defer_execution: bool = DEFAULT_DEFER_EXECUTION
         binance_base_url: str = DEFAULT_BINANCE_BASE_URL
@@ -418,6 +433,11 @@ else:
         @classmethod
         def _validate_symbols(cls, value: Any) -> list[str]:
             return parse_symbols(value)
+
+        @field_validator("timeframe", mode="before")
+        @classmethod
+        def _validate_timeframe(cls, value: Any) -> str:
+            return parse_timeframe(value)
 
         @field_validator("claude_model", mode="before")
         @classmethod

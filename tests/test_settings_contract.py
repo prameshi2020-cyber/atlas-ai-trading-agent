@@ -30,6 +30,7 @@ ENV_KEYS = (
     "DEBUG",
     "MARKET_POLL_INTERVAL_SECONDS",
     "SYMBOLS",
+    "TIMEFRAME",
     "CLAUDE_MODEL",
     "DEFER_EXECUTION",
     "BINANCE_BASE_URL",
@@ -118,6 +119,8 @@ def test_defaults_are_identical_across_backends(make_settings):
     assert s.debug is True
     assert s.market_poll_interval_seconds == 60
     assert s.symbols == ["BTCUSDT", "ETHUSDT", "SOLUSDT"]
+    assert s.timeframe == "1m"
+    assert s.timeframe == make_settings.module.DEFAULT_TIMEFRAME
     assert s.claude_model == make_settings.module.DEFAULT_CLAUDE_MODEL
     assert s.defer_execution is False
     assert s.binance_base_url == "https://api.binance.us"
@@ -213,6 +216,37 @@ def test_poll_interval_parses_positive_integers(make_settings, raw, expected):
 def test_poll_interval_rejects_non_positive_or_non_integer(make_settings, raw):
     with pytest.raises(ValueError):
         make_settings(MARKET_POLL_INTERVAL_SECONDS=raw)
+
+
+# --- TIMEFRAME ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ("1m", "1m"),
+        ("5m", "5m"),
+        (" 5M ", "5m"),
+        ("15m", "15m"),
+        ("30m", "30m"),
+        ("1h", "1h"),
+        (" 1H ", "1h"),
+        ("4h", "4h"),
+        ("1d", "1d"),
+        (" 1D ", "1d"),
+    ],
+)
+def test_timeframe_parses_supported_values(make_settings, raw, expected):
+    assert make_settings(TIMEFRAME=raw).timeframe == expected
+
+
+@pytest.mark.parametrize(
+    "raw",
+    ["", "   ", "2m", "3m", "60m", "1w", "5", "m5", "5min", "60s", "-5m", "5m30", "abc"],
+)
+def test_timeframe_rejects_unsupported_values(make_settings, raw):
+    with pytest.raises(ValueError):
+        make_settings(TIMEFRAME=raw)
 
 
 # --- CLAUDE_MODEL / ENVIRONMENT -----------------------------------------------------

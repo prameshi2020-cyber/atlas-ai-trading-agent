@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 
+from app.config.settings import parse_timeframe
 from app.database.models import save_candles
 from app.market.base import MarketDataProvider
 
@@ -22,6 +23,7 @@ class MarketWarmup:
         provider: MarketDataProvider,
         symbols: list[str],
         limit: int = 100,
+        timeframe: str = "1m",
     ) -> None:
         if provider is None:
             raise ValueError("provider is required")
@@ -33,6 +35,7 @@ class MarketWarmup:
         self.provider = provider
         self.symbols = symbols
         self.limit = limit
+        self.timeframe = parse_timeframe(timeframe)
 
     async def warmup(self) -> dict[str, int]:
         """
@@ -50,7 +53,7 @@ class MarketWarmup:
             try:
                 candles = await self.provider.get_historical_candles(
                     symbol=symbol,
-                    timeframe="1m",
+                    timeframe=self.timeframe,
                     limit=self.limit,
                 )
 

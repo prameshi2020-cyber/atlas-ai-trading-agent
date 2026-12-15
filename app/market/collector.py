@@ -1,6 +1,7 @@
 import asyncio
 import logging
 
+from app.config.settings import parse_timeframe
 from app.database.models import save_ticker, save_candle
 from app.market.base import MarketDataProvider
 
@@ -15,10 +16,13 @@ class MarketCollector:
         provider: MarketDataProvider,
         symbols: list[str],
         interval_seconds: int = 60,
+        *,
+        timeframe: str = "1m",
     ) -> None:
         self.provider = provider
         self.symbols = symbols
         self.interval_seconds = interval_seconds
+        self.timeframe = parse_timeframe(timeframe)
 
     async def collect_once(self) -> None:
         # -------------------------
@@ -52,7 +56,7 @@ class MarketCollector:
         try:
             candles = await self.provider.get_candles(
                 self.symbols,
-                timeframe="1m",
+                timeframe=self.timeframe,
             )
 
             for candle in candles:
@@ -60,9 +64,10 @@ class MarketCollector:
                     save_candle(candle)
 
                     logger.info(
-                        "Collected %s 1m candle: "
+                        "Collected %s %s candle: "
                         "O=%.2f H=%.2f L=%.2f C=%.2f V=%.2f",
                         candle.symbol,
+                        candle.timeframe,
                         candle.open,
                         candle.high,
                         candle.low,

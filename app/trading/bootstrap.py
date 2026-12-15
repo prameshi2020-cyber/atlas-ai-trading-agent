@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+from app.config.settings import parse_timeframe
 from app.risk.manager import RiskManager
 from app.risk.models import RiskConfig
 from app.trading.broker import PaperBroker
@@ -22,6 +23,7 @@ def create_paper_trading_engine(
     risk_config: RiskConfig | None = None,
     mark_price_provider: MarkPriceProvider | None = None,
     max_mark_age: timedelta | None = None,
+    timeframe: str = "1m",
 ) -> ExecutionEngine:
     """
     Create the paper-trading engine stack (broker, risk manager,
@@ -52,6 +54,7 @@ def create_paper_trading_engine(
         raise ValueError(
             "initial_cash must be greater than zero"
         )
+    effective_timeframe = parse_timeframe(timeframe)
 
     broker = PaperBroker(
         initial_cash=initial_cash,
@@ -78,7 +81,7 @@ def create_paper_trading_engine(
     effective_mark_price_provider = (
         mark_price_provider
         if mark_price_provider is not None
-        else DatabaseMarkPriceProvider()
+        else DatabaseMarkPriceProvider(timeframe=effective_timeframe)
     )
     effective_max_mark_age = (
         max_mark_age

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import timedelta
 from types import SimpleNamespace
 
 from app import main as app_main
@@ -21,7 +22,7 @@ def _patch_runtime_entrypoints(monkeypatch, captured: dict) -> None:
 
     class DummyWarmup:
         def __init__(self, **kwargs):
-            pass
+            captured["warmup"] = kwargs
 
         async def warmup(self):
             return {}
@@ -50,6 +51,7 @@ def test_main_passes_configured_risk_fee_and_strategy_settings(monkeypatch):
             market_data_provider="gateio",
             symbols=["BTCUSDT", "PAXGUSDT"],
             market_poll_interval_seconds=20,
+            timeframe="5m",
             risk_per_trade=0.015,
             maximum_position_pct=0.20,
             daily_loss_limit_pct=0.04,
@@ -70,6 +72,10 @@ def test_main_passes_configured_risk_fee_and_strategy_settings(monkeypatch):
     engine_kwargs = captured["engine"]
     assert engine_kwargs["initial_cash"] == 10_000.0
     assert engine_kwargs["fee_rate"] == 0.0005
+    assert engine_kwargs["timeframe"] == "5m"
+    # max(20*2, 300*2, 120) == 600 for a 5m timeframe.
+    assert engine_kwargs["max_mark_age"] == timedelta(seconds=600)
+    assert captured["warmup"]["timeframe"] == "5m"
     rc = engine_kwargs["risk_config"]
     assert rc.risk_per_trade == 0.015
     assert rc.maximum_position_pct == 0.20
@@ -79,6 +85,8 @@ def test_main_passes_configured_risk_fee_and_strategy_settings(monkeypatch):
     assert rc.minimum_position_size == 0.005
 
     orch_kwargs = captured["orchestrator"]
+    assert orch_kwargs["collector"].timeframe == "5m"
+    assert orch_kwargs["trading_service"].timeframe == "5m"
     runner = orch_kwargs["trading_service"].coordinator.runner
     assert runner.stop_policy.atr_multiplier == 2.5
 
@@ -110,6 +118,11 @@ def test_main_falls_back_to_defaults_on_minimal_settings_stub(monkeypatch):
     engine_kwargs = captured["engine"]
     assert engine_kwargs["initial_cash"] == 10_000.0
     assert engine_kwargs["fee_rate"] == 0.001
+    # Minimal stub has no timeframe: defaults to "1m" and the legacy
+    # max(15*2, 60*2, 120) == 120s staleness bound.
+    assert engine_kwargs["timeframe"] == "1m"
+    assert engine_kwargs["max_mark_age"] == timedelta(seconds=120)
+    assert captured["warmup"]["timeframe"] == "1m"
     rc = engine_kwargs["risk_config"]
     assert rc.risk_per_trade == 0.01
     assert rc.maximum_position_pct == 1.0
@@ -119,6 +132,8 @@ def test_main_falls_back_to_defaults_on_minimal_settings_stub(monkeypatch):
     assert rc.minimum_position_size == 0.0
 
     orch_kwargs = captured["orchestrator"]
+    assert orch_kwargs["collector"].timeframe == "1m"
+    assert orch_kwargs["trading_service"].timeframe == "1m"
     runner = orch_kwargs["trading_service"].coordinator.runner
     assert runner.stop_policy.atr_multiplier == 1.5
 

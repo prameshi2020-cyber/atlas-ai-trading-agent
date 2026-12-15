@@ -17,6 +17,8 @@ from app.config.settings import (
     DEFAULT_STRATEGY_FAST_PERIOD,
     DEFAULT_STRATEGY_MINIMUM_ATR,
     DEFAULT_STRATEGY_SLOW_PERIOD,
+    DEFAULT_TIMEFRAME,
+    parse_timeframe,
     settings,
 )
 from app.database.models import (
@@ -36,6 +38,7 @@ from app.trading.bootstrap import create_paper_trading_engine
 from app.trading.coordinator import TradingCoordinator
 from app.trading.market_service import MarketTradingService
 from app.trading.orchestrator import TradingOrchestrator
+from app.trading.price_provider import timeframe_delta
 from app.trading.reconciliation import (
     ReconciliationError,
     reconcile_trading_state,
@@ -50,9 +53,13 @@ logging.basicConfig(
 
 
 async def main() -> None:
+    timeframe = parse_timeframe(getattr(settings, "timeframe", DEFAULT_TIMEFRAME))
+    timeframe_seconds = int(timeframe_delta(timeframe).total_seconds())
+
     print("=" * 60)
     print("ATLAS AI Trading Agent")
     print(f"Environment: {settings.environment}")
+    print(f"Timeframe: {timeframe}")
     print("=" * 60)
 
     initialize_database()
@@ -88,8 +95,13 @@ async def main() -> None:
             settings, "paper_slippage_bps", DEFAULT_PAPER_SLIPPAGE_BPS
         ),
         risk_config=risk_config,
+        timeframe=timeframe,
         max_mark_age=timedelta(
-            seconds=max(settings.market_poll_interval_seconds * 2, 120)
+            seconds=max(
+                settings.market_poll_interval_seconds * 2,
+                timeframe_seconds * 2,
+                120,
+            )
         ),
     )
 
@@ -132,6 +144,7 @@ async def main() -> None:
         provider=provider,
         symbols=settings.symbols,
         limit=100,
+        timeframe=timeframe,
     )
 
     warmup_results = await warmup.warmup()
@@ -147,6 +160,7 @@ async def main() -> None:
         provider=provider,
         symbols=settings.symbols,
         interval_seconds=settings.market_poll_interval_seconds,
+        timeframe=timeframe,
     )
 
     runner = PaperTradingRunner(
@@ -165,6 +179,7 @@ async def main() -> None:
 
     trading_service = MarketTradingService(
         coordinator=coordinator,
+        timeframe=timeframe,
     )
 
     fast_period = getattr(

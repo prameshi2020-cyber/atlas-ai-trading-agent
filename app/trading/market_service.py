@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from app.config.settings import parse_timeframe
 from app.database.models import load_candles
 from app.trading.coordinator import TradingCoordinator
 from app.trading.runner import RunnerResult
@@ -24,6 +25,7 @@ class MarketTradingService:
         *,
         candle_repository=None,
         coordinator: TradingCoordinator,
+        timeframe: str = "1m",
     ) -> None:
         self.candle_repository = (
             candle_repository
@@ -31,6 +33,7 @@ class MarketTradingService:
             else _DatabaseCandleRepository()
         )
         self.coordinator = coordinator
+        self.timeframe = parse_timeframe(timeframe)
 
     def process_symbol(
         self,
@@ -41,7 +44,7 @@ class MarketTradingService:
     ) -> RunnerResult:
         candles = self.candle_repository.load_candles(
             symbol=symbol,
-            timeframe="1m",
+            timeframe=self.timeframe,
         )
 
         if not candles:

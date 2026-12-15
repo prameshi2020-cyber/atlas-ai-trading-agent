@@ -21,10 +21,12 @@ async def test_main_wires_paper_trading_pipeline(monkeypatch):
             provider,
             symbols,
             limit,
+            timeframe="1m",
         ):
             created["warmup_provider"] = provider
             created["warmup_symbols"] = symbols
             created["warmup_limit"] = limit
+            created["warmup_timeframe"] = timeframe
             events.append("warmup_created")
 
         async def warmup(self):
@@ -41,10 +43,12 @@ async def test_main_wires_paper_trading_pipeline(monkeypatch):
             provider,
             symbols,
             interval_seconds,
+            timeframe="1m",
         ):
             created["provider"] = provider
             created["symbols"] = symbols
             created["collector_interval"] = interval_seconds
+            created["collector_timeframe"] = timeframe
             events.append("collector_created")
 
         async def collect_once(self):
@@ -69,8 +73,9 @@ async def test_main_wires_paper_trading_pipeline(monkeypatch):
             events.append("coordinator_created")
 
     class FakeTradingService:
-        def __init__(self, *, coordinator):
+        def __init__(self, *, coordinator, timeframe="1m"):
             created["service_coordinator"] = coordinator
+            created["service_timeframe"] = timeframe
             events.append("service_created")
 
     class FakeStrategy:
@@ -118,10 +123,13 @@ async def test_main_wires_paper_trading_pipeline(monkeypatch):
         slippage_bps=0.0,
         risk_config=None,
         max_mark_age=None,
+        timeframe="1m",
     ):
         created["initial_cash"] = initial_cash
         created["fee_rate"] = fee_rate
         created["risk_config"] = risk_config
+        created["engine_timeframe"] = timeframe
+        created["engine_max_mark_age"] = max_mark_age
         engine = FakeEngine()
         created["engine"] = engine
         events.append("engine_created")
@@ -275,6 +283,7 @@ async def test_main_initializes_all_databases(monkeypatch):
             provider,
             symbols,
             limit,
+            timeframe="1m",
         ):
             pass
 
@@ -288,6 +297,7 @@ async def test_main_initializes_all_databases(monkeypatch):
             provider,
             symbols,
             interval_seconds,
+            timeframe="1m",
         ):
             pass
 
@@ -306,7 +316,7 @@ async def test_main_initializes_all_databases(monkeypatch):
             pass
 
     class FakeTradingService:
-        def __init__(self, *, coordinator):
+        def __init__(self, *, coordinator, timeframe="1m"):
             pass
 
     class FakeStrategy:
@@ -344,6 +354,7 @@ async def test_main_initializes_all_databases(monkeypatch):
         slippage_bps=0.0,
         risk_config=None,
         max_mark_age=None,
+        timeframe="1m",
     ):
         return object()
 

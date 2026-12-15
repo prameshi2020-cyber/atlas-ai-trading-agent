@@ -221,14 +221,14 @@ def test_main_wires_gateio_provider_when_configured(monkeypatch):
     captured = {}
 
     class DummyWarmup:
-        def __init__(self, provider, symbols, limit):
+        def __init__(self, provider, symbols, limit, timeframe="1m"):
             captured["warmup_provider"] = provider
 
         async def warmup(self):
             return {"BTCUSDT": 0}
 
     class DummyCollector:
-        def __init__(self, provider, symbols, interval_seconds):
+        def __init__(self, provider, symbols, interval_seconds, timeframe="1m"):
             captured["collector_provider"] = provider
 
     class DummyOrchestrator:
@@ -278,14 +278,14 @@ def test_providers_and_main_fallback_when_settings_is_minimal_namespace(monkeypa
     captured = {}
 
     class DummyWarmup:
-        def __init__(self, provider, symbols, limit):
+        def __init__(self, provider, symbols, limit, timeframe="1m"):
             captured["warmup_provider"] = provider
 
         async def warmup(self):
             return {"BTCUSDT": 0}
 
     class DummyCollector:
-        def __init__(self, provider, symbols, interval_seconds):
+        def __init__(self, provider, symbols, interval_seconds, timeframe="1m"):
             captured["collector_provider"] = provider
 
     class DummyOrchestrator:
