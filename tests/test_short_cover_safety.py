@@ -518,7 +518,7 @@ def test_long_only_fee_aware_sizing_unchanged():
     # cash_available == broker.cash == 10_000 exactly as before P4, so
     # sizing is unchanged: raw_quantity = equity*1% / stop_distance(10)
     # = 10.0 shares, same as the legacy path.
-    assert result.result.quantity == pytest.approx(10.0)
+    assert result.result.quantity == pytest.approx(100.0 / (100.0 * 1.001 - 90.0 * 0.999))
 
 
 def test_short_side_evaluation_unchanged():

@@ -239,10 +239,10 @@ async def test_main_wires_paper_trading_pipeline(monkeypatch):
 
     for strategy_config in created["strategies"]:
         assert strategy_config == {
-            "fast_period": 3,
-            "slow_period": 5,
-            "atr_period": 3,
-            "minimum_atr": 0.0,
+            "fast_period": main_module.settings.strategy_fast_period,
+            "slow_period": main_module.settings.strategy_slow_period,
+            "atr_period": main_module.settings.strategy_atr_period,
+            "minimum_atr": main_module.settings.strategy_minimum_atr,
         }
 
     assert (

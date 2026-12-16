@@ -16,6 +16,7 @@ value (notional, fee, total cost, or post-SELL cash) overflows to inf must
 fail closed BEFORE the broker mutates cash, positions or its ledger.
 """
 
+import math
 import sqlite3
 from dataclasses import asdict, replace
 from datetime import timedelta
@@ -42,6 +43,20 @@ from app.trading.models import OrderRequest
 from app.trading.position_manager import PositionManager
 
 from tests.test_broker_order_ledger import TS
+
+
+def _max_affordable_buy_qty(cash: float, price: float, fee_pct: float = 0.1) -> float:
+    """Largest float quantity whose notional + fee <= cash under IEEE-754 float64."""
+    if cash <= 0.0 or price <= 0.0:
+        return 0.0
+    qty = cash / (price * (1.0 + fee_pct / 100.0))
+    while qty > 0.0:
+        notional = qty * price
+        total_cost = notional + (notional * fee_pct / 100.0)
+        if math.isfinite(total_cost) and total_cost <= cash:
+            return qty
+        qty = math.nextafter(qty, 0.0)
+    return 0.0
 
 
 def make_engine(cash: float) -> ExecutionEngine:
@@ -92,7 +107,7 @@ def test_full_cash_deployment_persists_and_restarts_with_zero_cash():
     # symbol directly through the broker so cash lands on exactly 0.0.
     remaining = engine.broker.cash
     price = 100.0
-    quantity = remaining / (price * 1.001)
+    quantity = _max_affordable_buy_qty(remaining, price, engine.broker.fee_pct)
 
     top_up = engine.broker.execute(
         OrderRequest(
@@ -143,7 +158,7 @@ def test_full_cash_deployment_restarts_through_bootstrap():
     # Spend every remaining dollar (fee included) to reach cash == 0.0.
     remaining = engine.broker.cash
     price = 100.0
-    quantity = remaining / (price * 1.001)
+    quantity = _max_affordable_buy_qty(remaining, price, engine.broker.fee_pct)
 
     top_up = engine.broker.execute(
         OrderRequest(
@@ -225,7 +240,7 @@ def test_mid_close_rollback_restores_zero_cash_snapshot_without_valueerror(
     # Spend every remaining dollar (fee included) so original_cash == 0.0.
     remaining = engine.broker.cash
     price = 100.0
-    quantity = remaining / (price * 1.001)
+    quantity = _max_affordable_buy_qty(remaining, price, engine.broker.fee_pct)
 
     result = engine.broker.execute(
         OrderRequest(
@@ -467,7 +482,7 @@ def test_long_plus_losing_short_cover_negative_cash_restarts_cleanly():
         OrderRequest(
             symbol="BTCUSDT",
             side="BUY",
-            quantity=rem / (100.0 * 1.001),
+            quantity=_max_affordable_buy_qty(rem, 100.0, engine.broker.fee_pct),
             price=100.0,
             timestamp=TS,
         )

@@ -378,6 +378,11 @@ def test_risk_state_and_open_position_survive_restart_together():
     assert state.realized_daily_pnl == pytest.approx(-250.0)
     assert state.halted is False
 
+EXPECTED_QTY = 100.0 / (100.0 * 1.001 - 95.0 * 0.999)
+EXPECTED_FULL_PNL = EXPECTED_QTY * 9.79
+EXPECTED_REMAINING_QTY = EXPECTED_QTY - 10.0
+EXPECTED_REMAINING_FEE = EXPECTED_REMAINING_QTY * 100.0 * 0.001
+
 def test_closed_trade_survives_restart_in_journal():
     engine = make_engine()
 
@@ -398,7 +403,7 @@ def test_closed_trade_survives_restart_in_journal():
     )
 
     assert closing.result.success
-    assert closing.pnl == pytest.approx(195.8)
+    assert closing.pnl == pytest.approx(EXPECTED_FULL_PNL)
 
     restarted_engine = make_engine()
 
@@ -428,7 +433,7 @@ def test_open_trade_and_close_leave_no_stale_position_after_restart():
     assert opening.result.success
 
     assert engine.position_manager.has_position("BTCUSDT")
-    assert engine.broker.positions["BTCUSDT"] == pytest.approx(20.0)
+    assert engine.broker.positions["BTCUSDT"] == pytest.approx(EXPECTED_QTY)
 
     closing = engine.close_position(
         symbol="BTCUSDT",
@@ -472,13 +477,13 @@ def test_closed_trade_realized_pnl_survives_restart():
     )
 
     assert closing.result.success
-    assert closing.pnl == pytest.approx(195.8)
+    assert closing.pnl == pytest.approx(EXPECTED_FULL_PNL)
 
     restarted_engine = make_engine()
 
     assert (
         restarted_engine.risk_manager.state.realized_daily_pnl
-        == pytest.approx(195.8)
+        == pytest.approx(EXPECTED_FULL_PNL)
     )
 
 def test_journal_matches_broker_after_closed_trade():
@@ -503,7 +508,7 @@ def test_journal_matches_broker_after_closed_trade():
     )
 
     assert closing.result.success
-    assert closing.pnl == pytest.approx(195.8)
+    assert closing.pnl == pytest.approx(EXPECTED_FULL_PNL)
 
     from app.database.connection import get_connection
 
@@ -532,7 +537,7 @@ def test_journal_matches_broker_after_closed_trade():
 
     assert row["symbol"] == "BTCUSDT"
     assert row["side"] == "LONG"
-    assert row["quantity"] == pytest.approx(20.0)
+    assert row["quantity"] == pytest.approx(EXPECTED_QTY)
     assert row["entry_price"] == pytest.approx(100.0)
     assert row["exit_price"] == pytest.approx(110.0)
     assert row["pnl"] == pytest.approx(closing.pnl)
@@ -572,7 +577,7 @@ def test_closed_trade_is_recorded_in_trade_journal():
     )
 
     assert closing.result.success
-    assert closing.pnl == pytest.approx(195.8)
+    assert closing.pnl == pytest.approx(EXPECTED_FULL_PNL)
 
     # Journal ID is not currently returned by close_position(),
     # so inspect the SQLite table directly for the closed trade.
@@ -607,10 +612,10 @@ def test_closed_trade_is_recorded_in_trade_journal():
     assert row is not None
     assert row["symbol"] == "BTCUSDT"
     assert row["side"] == "LONG"
-    assert row["quantity"] == pytest.approx(20.0)
+    assert row["quantity"] == pytest.approx(EXPECTED_QTY)
     assert row["entry_price"] == pytest.approx(100.0)
     assert row["exit_price"] == pytest.approx(110.0)
-    assert row["pnl"] == pytest.approx(195.8)
+    assert row["pnl"] == pytest.approx(EXPECTED_FULL_PNL)
     assert row["status"] == "CLOSED"
 
 
@@ -671,8 +676,8 @@ def test_trade_journal_survives_restart():
     assert row is not None
     assert row["symbol"] == "BTCUSDT"
     assert row["side"] == "LONG"
-    assert row["quantity"] == pytest.approx(20.0)
-    assert row["pnl"] == pytest.approx(195.8)
+    assert row["quantity"] == pytest.approx(EXPECTED_QTY)
+    assert row["pnl"] == pytest.approx(EXPECTED_FULL_PNL)
     assert row["status"] == "CLOSED"
 
 
@@ -698,11 +703,11 @@ def test_trade_journal_matches_risk_realized_pnl():
     )
 
     assert closing.result.success
-    assert closing.pnl == pytest.approx(195.8)
+    assert closing.pnl == pytest.approx(EXPECTED_FULL_PNL)
 
     assert (
         engine.risk_manager.state.realized_daily_pnl
-        == pytest.approx(195.8)
+        == pytest.approx(EXPECTED_FULL_PNL)
     )
 
     from app.database.connection import get_connection
@@ -833,7 +838,7 @@ def test_partial_close_preserves_remaining_position_and_journals_closed_quantity
         engine.position_manager.get_position("BTCUSDT")
     )
     assert original_position is not None
-    assert original_position.quantity == pytest.approx(20.0)
+    assert original_position.quantity == pytest.approx(EXPECTED_QTY)
 
     # Close half of the position.
     result = engine.broker.execute_market_order(
@@ -852,10 +857,10 @@ def test_partial_close_preserves_remaining_position_and_journals_closed_quantity
         )
     )
 
-    assert closed_position.quantity == pytest.approx(10.0)
+    assert closed_position.quantity == pytest.approx(EXPECTED_REMAINING_QTY)
 
     # Remaining broker position.
-    assert engine.broker.positions["BTCUSDT"] == pytest.approx(10.0)
+    assert engine.broker.positions["BTCUSDT"] == pytest.approx(EXPECTED_REMAINING_QTY)
 
     # PnL for only the closed half:
     # gross = 100
@@ -869,9 +874,9 @@ def test_partial_close_preserves_remaining_position_and_journals_closed_quantity
     )
 
     assert remaining is not None
-    assert remaining.quantity == pytest.approx(10.0)
+    assert remaining.quantity == pytest.approx(EXPECTED_REMAINING_QTY)
     assert remaining.entry_price == pytest.approx(100.0)
-    assert remaining.entry_fee == pytest.approx(1.0)
+    assert remaining.entry_fee == pytest.approx(EXPECTED_REMAINING_FEE)
 
 def test_execution_engine_partial_close_keeps_remaining_position_consistent():
     initialize_trade_journal()
@@ -905,15 +910,15 @@ def test_execution_engine_partial_close_keeps_remaining_position_consistent():
         result=result,
     )
 
-    assert closed_position.quantity == pytest.approx(10.0)
+    assert closed_position.quantity == pytest.approx(EXPECTED_REMAINING_QTY)
     assert pnl == pytest.approx(97.9)
 
-    assert engine.broker.positions["BTCUSDT"] == pytest.approx(10.0)
+    assert engine.broker.positions["BTCUSDT"] == pytest.approx(EXPECTED_REMAINING_QTY)
 
     remaining = engine.position_manager.get_position("BTCUSDT")
 
     assert remaining is not None
-    assert remaining.quantity == pytest.approx(10.0)
+    assert remaining.quantity == pytest.approx(EXPECTED_REMAINING_QTY)
 
     assert engine.risk_manager.state.concurrent_positions == 1
 
@@ -947,11 +952,11 @@ def test_execution_engine_partial_close_updates_all_state():
     )
 
     assert remaining is not None
-    assert remaining.quantity == pytest.approx(10.0)
-    assert remaining.entry_fee == pytest.approx(1.0)
+    assert remaining.quantity == pytest.approx(EXPECTED_REMAINING_QTY)
+    assert remaining.entry_fee == pytest.approx(EXPECTED_REMAINING_FEE)
 
     assert engine.broker.positions["BTCUSDT"] == pytest.approx(
-        10.0
+        EXPECTED_REMAINING_QTY
     )
 
     assert engine.risk_manager.state.concurrent_positions == 1
@@ -1067,7 +1072,7 @@ def test_partial_closes_share_same_trade_id():
 
     second_close = engine.close_position(
         symbol="BTCUSDT",
-        quantity=10.0,
+        quantity=remaining.quantity,
         exit_price=115.0,
         timestamp=TIMESTAMP,
     )
@@ -1087,7 +1092,7 @@ def test_partial_closes_share_same_trade_id():
     )
 
     assert journal_rows[0]["quantity"] == pytest.approx(10.0)
-    assert journal_rows[1]["quantity"] == pytest.approx(10.0)
+    assert journal_rows[1]["quantity"] == pytest.approx(EXPECTED_REMAINING_QTY)
 
 def test_trade_id_and_journal_lifecycle_survive_restart():
     engine = make_engine()

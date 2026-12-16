@@ -1009,3 +1009,65 @@ def test_overflow_in_intermediate_arithmetic():
     # The verification loop should catch non-finite notional and return zero
     assert math.isfinite(quantity)
     assert math.isfinite(notional)
+
+
+def test_p1_zero_fee_parity_and_no_increase_over_zero_fee():
+    base_qty, base_risk, base_notional = calculate_position_size(
+        equity=10_000.0,
+        entry_price=100.0,
+        stop_price=99.0,
+        risk_per_trade=0.01,
+        maximum_position_pct=1.0,
+        minimum_position_size=0.0,
+        fee_rate=0.0,
+        fee_pct=0.0,
+        cash_available=10_000.0,
+    )
+    assert base_qty == pytest.approx(100.0)
+    assert base_risk == pytest.approx(100.0)
+    assert base_notional == pytest.approx(10_000.0)
+
+    for fee_rate in (0.0005, 0.001, 0.005):
+        fee_qty, fee_risk, fee_notional = calculate_position_size(
+            equity=10_000.0,
+            entry_price=100.0,
+            stop_price=99.0,
+            risk_per_trade=0.01,
+            maximum_position_pct=1.0,
+            minimum_position_size=0.0,
+            fee_rate=fee_rate,
+            cash_available=10_000.0,
+        )
+        assert fee_qty <= base_qty
+        assert fee_notional <= base_notional
+        assert fee_risk == pytest.approx(100.0)
+        total_cost = fee_notional + (fee_notional * fee_rate)
+        assert total_cost <= 10_000.0
+
+
+def test_p1_max_position_pct_and_min_size_post_check():
+    qty, _, notional = calculate_position_size(
+        equity=10_000.0,
+        entry_price=100.0,
+        stop_price=99.0,
+        risk_per_trade=0.05,
+        maximum_position_pct=0.20,
+        minimum_position_size=0.0,
+        fee_rate=0.001,
+        cash_available=10_000.0,
+    )
+    assert notional <= 2_000.0 + 1e-9
+    assert qty > 0.0
+
+    rejected_qty, _, rejected_notional = calculate_position_size(
+        equity=10_000.0,
+        entry_price=100.0,
+        stop_price=99.0,
+        risk_per_trade=0.05,
+        maximum_position_pct=0.20,
+        minimum_position_size=25.0,
+        fee_rate=0.001,
+        cash_available=10_000.0,
+    )
+    assert rejected_qty == 0.0
+    assert rejected_notional == 0.0
