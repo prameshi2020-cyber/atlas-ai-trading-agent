@@ -3,13 +3,12 @@ import hashlib
 import json
 import math
 import sqlite3
-
-import pandas as pd
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 from app.analysis.meta_labeling import (
@@ -186,14 +185,27 @@ def test_strict_read_only_guarantee_across_sources(tmp_path):
 
 
 def test_brier_calibration_and_advisory_digest(tmp_path):
-    db_path = _populate_synthetic_db(tmp_path / "cal.db", num_candles=120, num_trades=28)
-    rep = build_meta_labeling_report_from_db(db_path, timeframe="5m", min_train_trades=20)
-    wf = rep["walk_forward"]
-    cal = wf["calibration"]
+    db_path = _populate_synthetic_db(tmp_path / "cal.db", num_candles=120, num_trades=34)
+    rep_cal = build_meta_labeling_report_from_db(
+        db_path, timeframe="5m", min_train_trades=12, calibrate_probabilities=True
+    )
+    rep_raw = build_meta_labeling_report_from_db(
+        db_path, timeframe="5m", min_train_trades=12, calibrate_probabilities=False
+    )
 
-    assert cal["count"] == wf["oos_trades"] == 8
+    wf = rep_cal["walk_forward"]
+    cal = wf["calibration"]
+    raw_cal = rep_raw["walk_forward"]["calibration"]
+
+    assert cal["method"] == "platt_oof"
+    assert raw_cal["method"] == "none"
+    assert cal["count"] == wf["oos_trades"] == 22
+    assert cal["active_calibrated_steps"] > 0
     assert 0.0 <= cal["brier_score"] <= 1.0
-    assert 0.0 <= cal["baseline_brier_score"] <= 0.25
+    assert cal["raw_brier_score"] == pytest.approx(raw_cal["brier_score"])
+    assert cal["brier_improvement"] == pytest.approx(
+        cal["raw_brier_score"] - cal["brier_score"]
+    )
     assert cal["brier_skill_score"] == pytest.approx(
         1.0 - (cal["brier_score"] / cal["baseline_brier_score"])
     )
@@ -206,17 +218,25 @@ def test_brier_calibration_and_advisory_digest(tmp_path):
         "uncalibrated_or_noisy",
     }
 
-    digest = rep["advisory_digest"]
+    # Verify monotonicity guard (platt_a >= 0.05) and raw_p_win auditability
+    for pred in wf["predictions"]:
+        assert pred["platt_a"] >= 0.05
+        assert 0.0 < pred["raw_p_win"] < 1.0
+        assert 0.0 < pred["p_win"] < 1.0
+
+    digest = rep_cal["advisory_digest"]
     assert digest["mode"] == "read_only_advisory"
     assert digest["execution_authority"] == "none"
     assert digest["status"] == "ok"
-    assert digest["strongest_regime"] in rep["by_regime"]
-    assert digest["weakest_regime"] in rep["by_regime"]
+    assert digest["strongest_regime"] in rep_cal["by_regime"]
+    assert digest["weakest_regime"] in rep_cal["by_regime"]
     assert digest["top_driver"]["feature"] == wf["feature_weights"][0]["feature"]
     assert len(digest["notes"]) >= 2
 
-    md = format_meta_labeling_markdown(rep, db_path=db_path)
+    md = format_meta_labeling_markdown(rep_cal, db_path=db_path)
     assert "OOS Probability Calibration (Brier Score)" in md
+    assert "Raw Brier" in md
+    assert "platt_oof" in md
     assert "Read-Only Advisory Digest" in md
 
     # Degenerate all-loss OOS cohort: baseline Brier is 0, BSS is None, JSON stays valid
@@ -345,12 +365,13 @@ def test_determinism_and_cli_sources(tmp_path, capsys):
         "--history-files", str(csv_path),
         "--timeframe", "1h",
         "--min-train", "4",
+        "--no-calibrate",
         "--json",
     ]) == 0
     out_payload = json.loads(capsys.readouterr().out)
     assert out_payload["trade_source"] == "backtest"
     assert out_payload["candle_counts"] == {"SOLUSDT": 260}
-    assert "calibration" in out_payload["walk_forward"]
+    assert out_payload["walk_forward"]["calibration"]["method"] == "none"
     assert "advisory_digest" in out_payload
 
     proc = subprocess.run(
@@ -362,6 +383,7 @@ def test_determinism_and_cli_sources(tmp_path, capsys):
         check=False,
     )
     assert proc.returncode == 0, proc.stderr
+
 
 def test_in_memory_candles_report_is_db_free_and_deterministic():
     candles_btc = pd.DataFrame(_generate_candles(280, step_minutes=60))
@@ -385,4 +407,3 @@ def test_in_memory_candles_report_is_db_free_and_deterministic():
     assert json.dumps(rep1, sort_keys=True, allow_nan=False) == json.dumps(
         rep2, sort_keys=True, allow_nan=False
     )
-

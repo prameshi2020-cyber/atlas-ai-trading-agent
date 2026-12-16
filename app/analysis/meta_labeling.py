@@ -19,6 +19,9 @@ Strict causality:
 - Walk-forward L2-regularized logistic regression trains strictly on
   prior trades ``0 .. i-1`` (ordered by ``entry_time``) before scoring
   trade ``i``.
+- Optional out-of-sample Platt scaling fits ``sigmoid(a * z + b)`` strictly
+  on prior causal out-of-fold logits ``m0 .. i-1`` (with ``a >= 0.05``
+  monotonicity guard and smoothed targets) before calibrating trade ``i``.
 """
 
 from __future__ import annotations
@@ -524,6 +527,16 @@ def _side_trend_alignment(side: str, trend_direction: str) -> float:
     return -1.0
 
 
+def _sigmoid(logit: float) -> float:
+    clipped = float(np.clip(float(logit), -30.0, 30.0))
+    return float(1.0 / (1.0 + math.exp(-clipped)))
+
+
+def _prob_to_logit(prob: float) -> float:
+    p = float(np.clip(float(prob), 1e-6, 1.0 - 1e-6))
+    return float(math.log(p / (1.0 - p)))
+
+
 def _fit_predict_logistic_l2(
     x_train: np.ndarray,
     y_train: np.ndarray,
@@ -532,16 +545,16 @@ def _fit_predict_logistic_l2(
     l2_penalty: float = 1.0,
     learning_rate: float = 0.2,
     steps: int = 400,
-) -> tuple[float, np.ndarray]:
+) -> tuple[float, float, np.ndarray]:
     """Deterministic L2-regularized logistic regression (NumPy-only).
 
-    Returns ``(p_win, standardized_weights)``.
+    Returns ``(raw_logit, raw_p_win, standardized_weights)``.
     """
     n_samples, n_features = x_train.shape
     positives = float(np.sum(y_train))
     if positives <= 0.0 or positives >= float(n_samples):
         prior = float((positives + 1.0) / (float(n_samples) + 2.0))
-        return prior, np.zeros(n_features, dtype=float)
+        return _prob_to_logit(prior), prior, np.zeros(n_features, dtype=float)
 
     mean = np.mean(x_train, axis=0)
     std = np.std(x_train, axis=0)
@@ -564,7 +577,54 @@ def _fit_predict_logistic_l2(
         b -= learning_rate * grad_b
 
     test_logit = float(np.clip(float(x_te @ w + b), -30.0, 30.0))
-    return float(1.0 / (1.0 + math.exp(-test_logit))), w.copy()
+    return test_logit, _sigmoid(test_logit), w.copy()
+
+
+def _fit_platt_scaler(
+    oof_logits: np.ndarray,
+    oof_labels: np.ndarray,
+    *,
+    l2_slope: float = 2.0,
+    l2_intercept: float = 0.5,
+    learning_rate: float = 0.15,
+    steps: int = 300,
+) -> tuple[float, float, bool]:
+    """Fit causal Platt scaling ``sigmoid(a * z + b)`` on prior OOF logits.
+
+    Uses Platt (1999) Bayesian target smoothing and L2 regularization anchored
+    toward identity ``(a=1.0, b=0.0)`` with monotonicity guard ``a >= 0.05``.
+    Returns ``(a, b, is_active)``.
+    """
+    n = int(len(oof_logits))
+    if n < 6:
+        return 1.0, 0.0, False
+
+    n_pos = float(np.sum(oof_labels))
+    n_neg = float(n) - n_pos
+    if n_pos < 2.0 or n_neg < 2.0:
+        return 1.0, 0.0, False
+
+    z = np.clip(oof_logits.astype(float), -15.0, 15.0)
+    if float(np.std(z)) <= 1e-9:
+        return 1.0, 0.0, False
+
+    t_pos = (n_pos + 1.0) / (n_pos + 2.0)
+    t_neg = 1.0 / (n_neg + 2.0)
+    targets = np.where(oof_labels > 0.5, t_pos, t_neg)
+
+    a = 1.0
+    b = 0.0
+    inv_n = 1.0 / float(n)
+    for _ in range(steps):
+        scaled = np.clip(a * z + b, -30.0, 30.0)
+        preds = 1.0 / (1.0 + np.exp(-scaled))
+        err = preds - targets
+        grad_a = float(np.dot(err, z)) * inv_n + (l2_slope * inv_n) * (a - 1.0)
+        grad_b = float(np.mean(err)) + (l2_intercept * inv_n) * b
+        a = max(0.05, a - learning_rate * grad_a)
+        b -= learning_rate * grad_b
+
+    return float(a), float(b), True
 
 
 def _summarize_subset(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -622,32 +682,58 @@ def _summarize_p_win_distribution(
 
 def _summarize_calibration(
     predictions: list[dict[str, Any]],
+    *,
+    method: str = "platt_oof",
 ) -> dict[str, Any]:
     if not predictions:
         return {
+            "method": method,
             "count": 0,
+            "active_calibrated_steps": 0,
             "brier_score": None,
+            "raw_brier_score": None,
+            "brier_improvement": None,
             "baseline_brier_score": None,
             "brier_skill_score": None,
+            "raw_brier_skill_score": None,
             "mean_predicted_prob": None,
+            "raw_mean_predicted_prob": None,
             "observed_win_rate": None,
             "calibration_gap": None,
+            "raw_calibration_gap": None,
             "quality": "insufficient_data",
         }
     probs = np.array([float(p["p_win"]) for p in predictions], dtype=float)
+    raw_probs = np.array(
+        [float(p.get("raw_p_win", p["p_win"])) for p in predictions], dtype=float
+    )
     outcomes = np.array([float(p["label"]) for p in predictions], dtype=float)
+
     brier_score = float(np.mean((probs - outcomes) ** 2))
+    raw_brier_score = float(np.mean((raw_probs - outcomes) ** 2))
+    brier_improvement = float(raw_brier_score - brier_score)
+
     observed_win_rate = float(np.mean(outcomes))
     mean_pred = float(np.mean(probs))
+    raw_mean_pred = float(np.mean(raw_probs))
     calibration_gap = float(mean_pred - observed_win_rate)
+    raw_calibration_gap = float(raw_mean_pred - observed_win_rate)
     baseline_brier = float(np.mean((observed_win_rate - outcomes) ** 2))
 
     if baseline_brier > 1e-12:
         brier_skill_score: float | None = float(
             1.0 - (brier_score / baseline_brier)
         )
+        raw_brier_skill_score: float | None = float(
+            1.0 - (raw_brier_score / baseline_brier)
+        )
     else:
         brier_skill_score = None
+        raw_brier_skill_score = None
+
+    active_steps = sum(
+        1 for p in predictions if bool(p.get("platt_calibrated", False))
+    )
 
     if (
         brier_skill_score is not None
@@ -661,13 +747,20 @@ def _summarize_calibration(
         quality = "uncalibrated_or_noisy"
 
     return {
+        "method": method,
         "count": int(len(predictions)),
+        "active_calibrated_steps": int(active_steps),
         "brier_score": brier_score,
+        "raw_brier_score": raw_brier_score,
+        "brier_improvement": brier_improvement,
         "baseline_brier_score": baseline_brier,
         "brier_skill_score": brier_skill_score,
+        "raw_brier_skill_score": raw_brier_skill_score,
         "mean_predicted_prob": mean_pred,
+        "raw_mean_predicted_prob": raw_mean_pred,
         "observed_win_rate": observed_win_rate,
         "calibration_gap": calibration_gap,
+        "raw_calibration_gap": raw_calibration_gap,
         "quality": quality,
     }
 
@@ -751,12 +844,15 @@ def _build_advisory_digest(
                 f"{top_driver['positive_steps']}/{top_driver['total_steps']} OOS steps)."
             )
         brier = calibration.get("brier_score")
+        raw_brier = calibration.get("raw_brier_score")
         bss = calibration.get("brier_skill_score")
         if isinstance(brier, (int, float)):
             bss_str = f"{float(bss):+.3f}" if isinstance(bss, (int, float)) else "n/a"
+            raw_str = f"{float(raw_brier):.3f}" if isinstance(raw_brier, (int, float)) else "n/a"
             notes.append(
-                f"OOS calibration ({cal_quality}): Brier={float(brier):.3f}, "
-                f"BSS={bss_str}, gap={float(calibration['calibration_gap']):+.3f}."
+                f"OOS calibration [{calibration.get('method', 'platt_oof')}] ({cal_quality}): "
+                f"Brier={float(brier):.3f} (raw={raw_str}), BSS={bss_str}, "
+                f"gap={float(calibration['calibration_gap']):+.3f}."
             )
 
     notes.append(
@@ -887,6 +983,7 @@ def _evaluate_meta_labeling(
     probability_threshold: float,
     validated_sweep: tuple[float, ...],
     l2_penalty: float,
+    calibrate_probabilities: bool,
     regime_config: RegimeConfig | None,
 ) -> dict[str, Any]:
     # Sort trades chronologically by entry_time for strict walk-forward.
@@ -960,18 +1057,21 @@ def _evaluate_meta_labeling(
         for regime in sorted(regime_groups)
     }
 
+    cal_method = "platt_oof" if calibrate_probabilities else "none"
+
     # Walk-forward out-of-sample evaluation.
     if len(matched_rows) <= min_train_trades:
         p_win_dist = _summarize_p_win_distribution(
             [], threshold=probability_threshold
         )
-        calibration = _summarize_calibration([])
+        calibration = _summarize_calibration([], method=cal_method)
         walk_forward: dict[str, Any] = {
             "status": "insufficient_trades_for_walk_forward",
             "min_train_trades": min_train_trades,
             "matched_trades": len(matched_rows),
             "oos_trades": 0,
             "probability_threshold": probability_threshold,
+            "calibrate_probabilities": bool(calibrate_probabilities),
             "baseline_oos": _summarize_subset([]),
             "filtered_oos": _summarize_subset([]),
             "p_win_distribution": p_win_dist,
@@ -986,19 +1086,51 @@ def _evaluate_meta_labeling(
         )
         labels = np.array([row["label"] for row in matched_rows], dtype=float)
 
+        # Build causal expanding OOF logit stream for Platt calibration without lookahead.
+        inner_start = max(2, min(6, min_train_trades // 2))
+        oof_logit_stream: list[float] = []
+        oof_label_stream: list[float] = []
+        if calibrate_probabilities:
+            for k in range(inner_start, min_train_trades):
+                z_k, _, _ = _fit_predict_logistic_l2(
+                    feature_matrix[:k],
+                    labels[:k],
+                    feature_matrix[k],
+                    l2_penalty=l2_penalty,
+                )
+                oof_logit_stream.append(z_k)
+                oof_label_stream.append(float(labels[k]))
+
         oos_rows: list[dict[str, Any]] = []
         filtered_rows: list[dict[str, Any]] = []
         predictions: list[dict[str, Any]] = []
         weight_history: list[np.ndarray] = []
 
         for i in range(min_train_trades, len(matched_rows)):
-            p_win, weights = _fit_predict_logistic_l2(
+            raw_logit, raw_p_win, weights = _fit_predict_logistic_l2(
                 feature_matrix[:i],
                 labels[:i],
                 feature_matrix[i],
                 l2_penalty=l2_penalty,
             )
             weight_history.append(weights)
+
+            if calibrate_probabilities:
+                platt_a, platt_b, platt_active = _fit_platt_scaler(
+                    np.array(oof_logit_stream, dtype=float),
+                    np.array(oof_label_stream, dtype=float),
+                )
+                p_win = (
+                    _sigmoid(platt_a * raw_logit + platt_b)
+                    if platt_active
+                    else raw_p_win
+                )
+                oof_logit_stream.append(raw_logit)
+                oof_label_stream.append(float(labels[i]))
+            else:
+                platt_a, platt_b, platt_active = 1.0, 0.0, False
+                p_win = raw_p_win
+
             row = matched_rows[i]
             accepted = p_win >= probability_threshold
             oos_rows.append(row)
@@ -1012,6 +1144,10 @@ def _evaluate_meta_labeling(
                     "entry_time": row["entry_time"],
                     "regime": row["regime"],
                     "p_win": p_win,
+                    "raw_p_win": raw_p_win,
+                    "platt_a": platt_a,
+                    "platt_b": platt_b,
+                    "platt_calibrated": platt_active,
                     "accepted": accepted,
                     "label": row["label"],
                     "pnl": row["pnl"],
@@ -1022,7 +1158,7 @@ def _evaluate_meta_labeling(
         p_win_dist = _summarize_p_win_distribution(
             predictions, threshold=probability_threshold
         )
-        calibration = _summarize_calibration(predictions)
+        calibration = _summarize_calibration(predictions, method=cal_method)
         feature_weights = _summarize_feature_weights(
             weight_history, FEATURE_NAMES
         )
@@ -1038,6 +1174,7 @@ def _evaluate_meta_labeling(
             "matched_trades": len(matched_rows),
             "oos_trades": len(oos_rows),
             "probability_threshold": probability_threshold,
+            "calibrate_probabilities": bool(calibrate_probabilities),
             "baseline_oos": _summarize_subset(oos_rows),
             "filtered_oos": _summarize_subset(filtered_rows),
             "p_win_distribution": p_win_dist,
@@ -1085,6 +1222,7 @@ def build_meta_labeling_report_from_candles(
     probability_threshold: float = 0.55,
     sweep_thresholds: Sequence[float] = DEFAULT_SWEEP_THRESHOLDS,
     l2_penalty: float = 1.0,
+    calibrate_probabilities: bool = True,
     regime_config: RegimeConfig | None = None,
     backtest_initial_capital: float = 10_000.0,
     backtest_fee_pct: float = 0.10,
@@ -1129,6 +1267,7 @@ def build_meta_labeling_report_from_candles(
         probability_threshold=probability_threshold,
         validated_sweep=validated_sweep,
         l2_penalty=l2_penalty,
+        calibrate_probabilities=calibrate_probabilities,
         regime_config=regime_config,
     )
 
@@ -1144,6 +1283,7 @@ def build_meta_labeling_report_from_db(
     probability_threshold: float = 0.55,
     sweep_thresholds: Sequence[float] = DEFAULT_SWEEP_THRESHOLDS,
     l2_penalty: float = 1.0,
+    calibrate_probabilities: bool = True,
     regime_config: RegimeConfig | None = None,
     backtest_initial_capital: float = 10_000.0,
     backtest_fee_pct: float = 0.10,
@@ -1221,6 +1361,7 @@ def build_meta_labeling_report_from_db(
         probability_threshold=probability_threshold,
         validated_sweep=validated_sweep,
         l2_penalty=l2_penalty,
+        calibrate_probabilities=calibrate_probabilities,
         regime_config=regime_config,
     )
 
@@ -1314,7 +1455,8 @@ def format_meta_labeling_markdown(
             "",
             "## Walk-Forward Meta-Labeling (Out-of-Sample)",
             "",
-            f"- Status: `{wf.get('status')}` (threshold: `{wf.get('probability_threshold')}`)",
+            f"- Status: `{wf.get('status')}` (threshold: `{wf.get('probability_threshold')}`, "
+            f"calibration: `{cal.get('method', 'platt_oof')}`)",
             "",
             "| Cohort | Trades | Win Rate | Total PnL | Total Fee | Avg PnL |",
             "| :--- | ---: | ---: | ---: | ---: | ---: |",
@@ -1344,9 +1486,10 @@ def format_meta_labeling_markdown(
             "",
             "### OOS Probability Calibration (Brier Score)",
             "",
-            "| Brier Score | Baseline Brier | Skill Score (BSS) | Mean Pred | Observed Win Rate | Calibration Gap | Status |",
-            "| ---: | ---: | ---: | ---: | ---: | ---: | :--- |",
-            f"| {_fmt_prob(cal['brier_score'])} | {_fmt_prob(cal['baseline_brier_score'])} | "
+            "| Method | Brier Score | Raw Brier | Baseline Brier | Skill Score (BSS) | Mean Pred | Observed Win Rate | Calibration Gap | Status |",
+            "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |",
+            f"| `{cal.get('method', 'platt_oof')}` | {_fmt_prob(cal['brier_score'])} | "
+            f"{_fmt_prob(cal.get('raw_brier_score'))} | {_fmt_prob(cal['baseline_brier_score'])} | "
             f"{_fmt_signed_prob(cal['brier_skill_score'])} | {_fmt_prob(cal['mean_predicted_prob'])} | "
             f"{_fmt_pct(cal['observed_win_rate'])} | {_fmt_signed_prob(cal['calibration_gap'])} | "
             f"`{cal['quality']}` |",
@@ -1457,6 +1600,11 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--min-train", type=int, default=20, help="Min trades before OOS scoring.")
     parser.add_argument("--threshold", type=float, default=0.55, help="Filter probability threshold.")
     parser.add_argument(
+        "--no-calibrate",
+        action="store_true",
+        help="Disable causal out-of-sample Platt scaling and use raw logistic probabilities.",
+    )
+    parser.add_argument(
         "--sweep-thresholds",
         type=_parse_sweep_arg,
         default=DEFAULT_SWEEP_THRESHOLDS,
@@ -1486,6 +1634,7 @@ def main(argv: list[str] | None = None) -> int:
         min_train_trades=args.min_train,
         probability_threshold=args.threshold,
         sweep_thresholds=args.sweep_thresholds,
+        calibrate_probabilities=not args.no_calibrate,
         backtest_fee_pct=args.fee_pct,
         backtest_slippage_pct=args.slippage_pct,
         backtest_stop_loss_atr=args.stop_loss_atr,
