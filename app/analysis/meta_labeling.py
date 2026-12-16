@@ -69,6 +69,8 @@ FEATURE_NAMES: tuple[str, ...] = (
 )
 
 DEFAULT_SWEEP_THRESHOLDS: tuple[float, ...] = (
+    0.30,
+    0.35,
     0.40,
     0.45,
     0.50,
@@ -922,6 +924,8 @@ def _build_threshold_sweep(
         {round(float(t), 6) for t in (*thresholds, float(active_threshold))}
     )
     total_oos = len(oos_rows)
+    baseline_wins = sum(1 for r in oos_rows if r["label"] == 1)
+    baseline_win_rate = baseline_wins / total_oos
     baseline_fee = sum(float(r["fee"]) for r in oos_rows)
 
     sweep: list[dict[str, Any]] = []
@@ -940,6 +944,7 @@ def _build_threshold_sweep(
         sweep.append(
             {
                 "threshold": thr,
+                "edge_vs_prior": float(thr - baseline_win_rate),
                 "is_active": math.isclose(thr, float(active_threshold), rel_tol=0.0, abs_tol=1e-9),
                 "trades": stats["trades"],
                 "kept_pct": stats["trades"] / total_oos,
@@ -1372,6 +1377,12 @@ def _fmt_pct(value: Any) -> str:
     return "n/a"
 
 
+def _fmt_signed_pct(value: Any) -> str:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return f"{float(value) * 100.0:+.1f}%"
+    return "n/a"
+
+
 def _fmt_prob(value: Any) -> str:
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return f"{float(value):.3f}"
@@ -1523,21 +1534,22 @@ def format_meta_labeling_markdown(
             "",
             "### OOS Threshold Sweep",
             "",
-            "| Threshold | Trades | Kept % | Win Rate | Total PnL | Total Fee | Fee Saved | Avg PnL |",
-            "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+            "| Threshold | Edge vs Prior | Trades | Kept % | Win Rate | Total PnL | Total Fee | Fee Saved | Avg PnL |",
+            "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
         ]
     )
     if sweep:
         for row in sweep:
             thr_label = f"**{float(row['threshold']):.2f}**" if row.get("is_active") else f"{float(row['threshold']):.2f}"
             lines.append(
-                f"| {thr_label} | {row['trades']} | {_fmt_pct(row['kept_pct'])} | "
+                f"| {thr_label} | {_fmt_signed_pct(row.get('edge_vs_prior'))} | "
+                f"{row['trades']} | {_fmt_pct(row['kept_pct'])} | "
                 f"{_fmt_pct(row['win_rate'])} | {_fmt_money(row['total_pnl'])} | "
                 f"{_fmt_money(row['total_fee'])} | {_fmt_pct(row['fee_reduction_pct'])} | "
                 f"{_fmt_money(row['avg_pnl'])} |"
             )
     else:
-        lines.append("| n/a | 0 | n/a | n/a | 0.00 | 0.00 | n/a | n/a |")
+        lines.append("| n/a | n/a | 0 | n/a | n/a | 0.00 | 0.00 | n/a | n/a |")
 
     digest = payload.get("advisory_digest") or _build_advisory_digest(
         timeframe=str(payload.get("timeframe") or "5m"),

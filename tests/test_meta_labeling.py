@@ -12,6 +12,7 @@ import pandas as pd
 import pytest
 
 from app.analysis.meta_labeling import (
+    DEFAULT_SWEEP_THRESHOLDS,
     FEATURE_NAMES,
     build_meta_labeling_report_from_candles,
     build_meta_labeling_report_from_db,
@@ -313,8 +314,12 @@ def test_offline_backtest_source_weights_and_threshold_sweep(tmp_path):
         assert w["total_steps"] == wf["oos_trades"]
         assert 0 <= w["positive_steps"] <= w["total_steps"]
 
+    assert DEFAULT_SWEEP_THRESHOLDS[:2] == (0.30, 0.35)
     sweep = wf["threshold_sweep"]
     assert [row["threshold"] for row in sweep] == [0.40, 0.55, 0.70]
+    baseline_wr = wf["baseline_oos"]["win_rate"]
+    for row in sweep:
+        assert row["edge_vs_prior"] == pytest.approx(row["threshold"] - baseline_wr)
     trade_counts = [row["trades"] for row in sweep]
     assert trade_counts == sorted(trade_counts, reverse=True)
     active_rows = [row for row in sweep if row["is_active"]]
