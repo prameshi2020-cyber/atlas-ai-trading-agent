@@ -10,14 +10,15 @@ Architecture guarantees:
   stale news beyond ``max_news_age``, and validates all inputs before computing
   cross-signal summaries.
 - Strict JSON serialization (``allow_nan=False`` compatible) and Markdown
-  rendering across CRYPTO, GOLD, FX, and STOCKS.
+  rendering across CRYPTO, GOLD, FX, and STOCKS, with optional per-timeframe
+  offline Meta-Labeling advisory digests.
 """
 
 from __future__ import annotations
 
 import argparse
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import json
@@ -33,6 +34,7 @@ from app.analysis.history_loader import (
     _parse_cli_asset_arg,
     load_multi_asset_bundle_from_files,
 )
+from app.analysis.meta_labeling import build_meta_labeling_report_from_candles
 from app.analysis.multi_asset_history import VALID_ASSET_CLASSES, MultiAssetHistoryBundle
 from app.analysis.multi_asset_report import (
     MultiAssetAssetRow,
@@ -86,6 +88,68 @@ def _derive_advisory_stance(
     ):
         return "DIVERGENT_CAUTION"
     return "NEUTRAL_OBSERVE"
+
+
+def _validate_advisory_digest(raw: Mapping[str, Any], *, label: str) -> dict[str, Any]:
+    if not isinstance(raw, Mapping):
+        raise TypeError(f"{label} must be a mapping")
+    authority = raw.get("execution_authority")
+    if authority != "none":
+        raise ValueError(
+            f"{label}: expected execution_authority='none' for read-only advisory digest, got {authority!r}"
+        )
+    headline = str(raw.get("headline") or "").strip()
+    if not headline:
+        raise ValueError(f"{label}: advisory digest requires a non-empty 'headline'")
+    timeframe = str(raw.get("timeframe") or "unknown").strip() or "unknown"
+    status = str(raw.get("status") or "unknown").strip() or "unknown"
+    raw_notes = raw.get("notes") or []
+    if isinstance(raw_notes, (str, bytes)) or not isinstance(raw_notes, Sequence):
+        raise ValueError(f"{label}: 'notes' must be a sequence of strings")
+
+    top_driver_raw = raw.get("top_driver")
+    top_driver: dict[str, Any] | None = None
+    if isinstance(top_driver_raw, Mapping):
+        top_driver = {
+            "feature": str(top_driver_raw.get("feature") or ""),
+            "mean_weight": float(top_driver_raw.get("mean_weight") or 0.0),
+            "mean_abs_weight": float(top_driver_raw.get("mean_abs_weight") or 0.0),
+            "positive_steps": int(top_driver_raw.get("positive_steps") or 0),
+            "total_steps": int(top_driver_raw.get("total_steps") or 0),
+        }
+
+    pnl_delta = float(raw.get("oos_net_pnl_delta") or 0.0)
+    fee_saved = float(raw.get("oos_fee_saved") or 0.0)
+    if not math.isfinite(pnl_delta) or not math.isfinite(fee_saved):
+        raise ValueError(f"{label}: OOS PnL/fee deltas must be finite")
+
+    fee_saved_pct_raw = raw.get("oos_fee_saved_pct")
+    fee_saved_pct: float | None = None
+    if fee_saved_pct_raw is not None:
+        fee_saved_pct = float(fee_saved_pct_raw)
+        if not math.isfinite(fee_saved_pct):
+            raise ValueError(f"{label}: oos_fee_saved_pct must be finite")
+
+    return {
+        "mode": "read_only_advisory",
+        "execution_authority": "none",
+        "timeframe": timeframe,
+        "trade_source": str(raw.get("trade_source") or "backtest"),
+        "status": status,
+        "headline": headline,
+        "strongest_regime": (
+            str(raw["strongest_regime"]) if raw.get("strongest_regime") is not None else None
+        ),
+        "weakest_regime": (
+            str(raw["weakest_regime"]) if raw.get("weakest_regime") is not None else None
+        ),
+        "top_driver": top_driver,
+        "oos_net_pnl_delta": pnl_delta,
+        "oos_fee_saved": fee_saved,
+        "oos_fee_saved_pct": fee_saved_pct,
+        "calibration_quality": str(raw.get("calibration_quality") or "insufficient_data"),
+        "notes": [str(item) for item in raw_notes],
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +206,7 @@ class UnifiedResearchBriefing:
     news_briefing: MarketNewsBriefing
     excluded_future_news_count: int
     excluded_stale_news_count: int
+    meta_labeling_digests: tuple[dict[str, Any], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -159,6 +224,7 @@ class UnifiedResearchBriefing:
                 self.correlation_report.to_dict() if self.correlation_report is not None else None
             ),
             "news_briefing": self.news_briefing.to_dict(),
+            "meta_labeling_digests": [dict(d) for d in self.meta_labeling_digests],
         }
 
     def format_markdown(self) -> str:
@@ -204,6 +270,37 @@ class UnifiedResearchBriefing:
 
         lines.extend(["", "## 4. Macro News & Event Highlights", ""])
         lines.append(self.news_briefing.format_summary())
+
+        if self.meta_labeling_digests:
+            lines.extend(
+                [
+                    "",
+                    "## 5. Offline Meta-Labeling Advisory Digest (Read-Only)",
+                    "",
+                    "| Timeframe | Status | Strongest Regime | Weakest Regime | Top Driver | OOS PnL Delta | OOS Fee Saved | Calibration |",
+                    "| :--- | :--- | :--- | :--- | :--- | ---: | ---: | :--- |",
+                ]
+            )
+            for digest in self.meta_labeling_digests:
+                top_drv = digest.get("top_driver")
+                drv_str = (
+                    f"`{top_drv['feature']}` ({float(top_drv['mean_weight']):+.3f})"
+                    if isinstance(top_drv, Mapping) and top_drv.get("feature")
+                    else "n/a"
+                )
+                strongest = digest.get("strongest_regime") or "n/a"
+                weakest = digest.get("weakest_regime") or "n/a"
+                lines.append(
+                    f"| `{digest['timeframe']}` | `{digest['status']}` | {strongest} | "
+                    f"{weakest} | {drv_str} | {float(digest['oos_net_pnl_delta']):+.2f} | "
+                    f"{float(digest['oos_fee_saved']):.2f} | `{digest['calibration_quality']}` |"
+                )
+            lines.append("")
+            for digest in self.meta_labeling_digests:
+                lines.append(f"- **[{digest['timeframe']}]** {digest['headline']}")
+                for note in digest.get("notes") or ():
+                    lines.append(f"  - {note}")
+
         lines.extend(
             [
                 "",
@@ -332,6 +429,44 @@ def _derive_portfolio_posture(
     return "NORMAL_MONITORING"
 
 
+def _compute_per_timeframe_meta_labeling_digests(
+    *,
+    bundles: Sequence[MultiAssetHistoryBundle],
+    as_of: datetime,
+    round_trip_cost_pct: float,
+    min_train_trades: int,
+    probability_threshold: float,
+) -> list[dict[str, Any]]:
+    by_timeframe: dict[str, dict[str, pd.DataFrame]] = {}
+    for bundle in bundles:
+        if not bundle.quality.passed or bundle.frame.empty:
+            continue
+        ts_series = pd.to_datetime(bundle.frame["timestamp"], utc=True)
+        causal_frame = bundle.frame.loc[ts_series <= as_of].copy()
+        if causal_frame.empty:
+            continue
+        tf = str(bundle.timeframe).strip()
+        sym = bundle.spec.symbol.strip().upper()
+        by_timeframe.setdefault(tf, {})[sym] = causal_frame
+
+    digests: list[dict[str, Any]] = []
+    for tf in sorted(by_timeframe):
+        report = build_meta_labeling_report_from_candles(
+            by_timeframe[tf],
+            timeframe=tf,
+            round_trip_cost_pct=round_trip_cost_pct,
+            min_train_trades=min_train_trades,
+            probability_threshold=probability_threshold,
+        )
+        digests.append(
+            _validate_advisory_digest(
+                report["advisory_digest"],
+                label=f"computed_meta_labeling[{tf}]",
+            )
+        )
+    return digests
+
+
 def build_unified_research_briefing(
     *,
     bundles: Sequence[MultiAssetHistoryBundle],
@@ -342,11 +477,17 @@ def build_unified_research_briefing(
     min_aligned_bars: int = 30,
     drawdown_threshold_pct: float = 2.0,
     high_vol_quantile: float = 0.75,
+    include_meta_labeling: bool = False,
+    meta_labeling_digests: Sequence[Mapping[str, Any]] = (),
+    meta_labeling_cost_pct: float = 0.30,
+    meta_labeling_min_train: int = 20,
+    meta_labeling_threshold: float = 0.55,
 ) -> UnifiedResearchBriefing:
     """
     Build a deterministic, point-in-time advisory research briefing combining
     multi-asset regime/volatility metrics, pairwise return correlation &
-    drawdown overlap, and macro news sentiment/risk scores.
+    drawdown overlap, macro news sentiment/risk scores, and optional offline
+    per-timeframe Meta-Labeling advisory digests.
     """
     if isinstance(bundles, (str, bytes)) or not isinstance(bundles, Sequence):
         raise TypeError("bundles must be a sequence of MultiAssetHistoryBundle objects")
@@ -355,6 +496,11 @@ def build_unified_research_briefing(
 
     if isinstance(news_items, (str, bytes)) or not isinstance(news_items, Sequence):
         raise TypeError("news_items must be a sequence of NewsItem objects")
+
+    if isinstance(meta_labeling_digests, (str, bytes)) or not isinstance(
+        meta_labeling_digests, Sequence
+    ):
+        raise TypeError("meta_labeling_digests must be a sequence of mappings")
 
     now = generated_at or datetime.now(timezone.utc)
     if not isinstance(now, datetime) or now.utcoffset() is None:
@@ -412,6 +558,25 @@ def build_unified_research_briefing(
         news_briefing=news_briefing,
     )
 
+    combined_digests: list[dict[str, Any]] = []
+    if include_meta_labeling:
+        combined_digests.extend(
+            _compute_per_timeframe_meta_labeling_digests(
+                bundles=bundles,
+                as_of=now,
+                round_trip_cost_pct=meta_labeling_cost_pct,
+                min_train_trades=meta_labeling_min_train,
+                probability_threshold=meta_labeling_threshold,
+            )
+        )
+    for idx, raw_digest in enumerate(meta_labeling_digests):
+        combined_digests.append(
+            _validate_advisory_digest(
+                raw_digest,
+                label=f"meta_labeling_digests[{idx}]",
+            )
+        )
+
     return UnifiedResearchBriefing(
         generated_at=now,
         portfolio_risk_posture=posture,
@@ -421,7 +586,38 @@ def build_unified_research_briefing(
         news_briefing=news_briefing,
         excluded_future_news_count=excluded_future,
         excluded_stale_news_count=excluded_stale,
+        meta_labeling_digests=tuple(combined_digests),
     )
+
+
+def _load_meta_labeling_digest_from_file(raw_path: str) -> dict[str, Any]:
+    """Load a pre-computed Meta-Labeling JSON report or advisory digest fail-closed."""
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        raise ValueError("meta-labeling file path cannot be empty")
+    path = Path(raw_path.strip())
+    if path.suffix.lower() in FORBIDDEN_DB_SUFFIXES:
+        raise ValueError(f"refusing to read meta-labeling digest from database file: {path}")
+    if not path.exists():
+        raise FileNotFoundError(f"meta-labeling file not found: {path}")
+    if not path.is_file():
+        raise ValueError(f"meta-labeling path is not a regular file: {path}")
+    if path.suffix.lower() != ".json":
+        raise ValueError(
+            f"unsupported meta-labeling file extension {path.suffix!r} for {path}; expected .json"
+        )
+
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{path}: invalid JSON syntax ({exc})") from exc
+
+    if not isinstance(payload, Mapping):
+        raise ValueError(f"{path}: meta-labeling JSON root must be an object/dict")
+
+    candidate = payload.get("advisory_digest") if "advisory_digest" in payload else payload
+    if not isinstance(candidate, Mapping):
+        raise ValueError(f"{path}: 'advisory_digest' must be an object/dict")
+    return _validate_advisory_digest(candidate, label=str(path))
 
 
 def _load_news_items_from_file(raw_path: str, *, fallback_time: datetime) -> list[NewsItem]:
@@ -540,6 +736,35 @@ def main(argv: Sequence[str] | None = None) -> int:
         "older headlines are excluded and counted.",
     )
     parser.add_argument(
+        "--include-meta-labeling",
+        action="store_true",
+        help="Compute in-memory per-timeframe offline Meta-Labeling advisory digests from loaded assets.",
+    )
+    parser.add_argument(
+        "--meta-labeling-file",
+        action="append",
+        default=[],
+        help="Pre-computed Meta-Labeling JSON report or advisory_digest file (repeatable; refuses DB paths).",
+    )
+    parser.add_argument(
+        "--meta-labeling-min-train",
+        type=int,
+        default=20,
+        help="Minimum prior trades before walk-forward scoring when --include-meta-labeling is set (default: 20).",
+    )
+    parser.add_argument(
+        "--meta-labeling-threshold",
+        type=float,
+        default=0.55,
+        help="Filter probability threshold when --include-meta-labeling is set (default: 0.55).",
+    )
+    parser.add_argument(
+        "--meta-labeling-cost-pct",
+        type=float,
+        default=0.30,
+        help="Round-trip cost pct when --include-meta-labeling is set (default: 0.30).",
+    )
+    parser.add_argument(
         "--format",
         choices=("markdown", "json"),
         default="markdown",
@@ -583,6 +808,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     for raw_news_path in args.news_file:
         news_items.extend(_load_news_items_from_file(raw_news_path, fallback_time=now))
 
+    loaded_digests: list[dict[str, Any]] = [
+        _load_meta_labeling_digest_from_file(raw_ml_path)
+        for raw_ml_path in args.meta_labeling_file
+    ]
+
     briefing = build_unified_research_briefing(
         bundles=bundles,
         news_items=news_items,
@@ -592,6 +822,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.max_news_age_hours is not None
             else None
         ),
+        include_meta_labeling=args.include_meta_labeling,
+        meta_labeling_digests=loaded_digests,
+        meta_labeling_cost_pct=args.meta_labeling_cost_pct,
+        meta_labeling_min_train=args.meta_labeling_min_train,
+        meta_labeling_threshold=args.meta_labeling_threshold,
     )
 
     rendered = (

@@ -4,8 +4,8 @@ research module for ATLAS.
 Supports analyzing:
 - ``journal``: closed trades from ``trade_journal`` in SQLite
 - ``backtest``: offline simulated trades from ``BacktestEngine`` on
-  historical candles (from SQLite ``market_candles`` or multi-week
-  ``.csv`` / ``.json`` history files)
+  historical candles (from SQLite ``market_candles``, multi-week
+  ``.csv`` / ``.json`` history files, or in-memory candle frames)
 - ``combined``: merged chronological stream of both sources
 
 Reads SQLite exclusively via a read-only URI connection
@@ -24,7 +24,7 @@ Strict causality:
 from __future__ import annotations
 
 import argparse
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import json
 import math
 import sqlite3
@@ -45,6 +45,7 @@ __all__ = [
     "DEFAULT_SWEEP_THRESHOLDS",
     "FEATURE_NAMES",
     "TradeSource",
+    "build_meta_labeling_report_from_candles",
     "build_meta_labeling_report_from_db",
     "format_meta_labeling_markdown",
     "main",
@@ -419,6 +420,36 @@ def _load_candles_from_history_files(
         )
         result[sym] = df
     return result
+
+
+def _normalize_in_memory_candles(
+    candles_by_symbol: Mapping[str, pd.DataFrame],
+) -> dict[str, pd.DataFrame]:
+    if not isinstance(candles_by_symbol, Mapping) or not candles_by_symbol:
+        raise ValueError("candles_by_symbol must be a non-empty mapping of symbol -> DataFrame")
+
+    normalized: dict[str, pd.DataFrame] = {}
+    for raw_symbol, df in candles_by_symbol.items():
+        symbol = str(raw_symbol).strip().upper()
+        if not symbol:
+            raise ValueError("candles_by_symbol contains an empty symbol key")
+        if not isinstance(df, pd.DataFrame):
+            raise TypeError(f"candles_by_symbol[{symbol!r}] must be a pandas DataFrame")
+        if df.empty:
+            continue
+        per_symbol = _normalize_history_dataframe(
+            df,
+            source_label=f"in_memory:{symbol}",
+            default_symbol=symbol,
+        )
+        combined = pd.concat(list(per_symbol.values()), ignore_index=True)
+        combined = (
+            combined.sort_values("timestamp", ascending=True, kind="mergesort")
+            .drop_duplicates(subset=["timestamp"], keep="last")
+            .reset_index(drop=True)
+        )
+        normalized[symbol] = combined
+    return normalized
 
 
 def _simulate_backtest_trades(
@@ -841,80 +872,23 @@ def _validate_sweep_thresholds(thresholds: Sequence[float]) -> tuple[float, ...]
     return tuple(cleaned)
 
 
-def build_meta_labeling_report_from_db(
-    db_path: str | Path | None = "data/atlas.db",
+def _evaluate_meta_labeling(
     *,
-    timeframe: str = "5m",
-    trade_source: TradeSource = "journal",
-    history_files: Sequence[str | Path] | None = None,
-    round_trip_cost_pct: float = 0.30,
-    min_train_trades: int = 20,
-    probability_threshold: float = 0.55,
-    sweep_thresholds: Sequence[float] = DEFAULT_SWEEP_THRESHOLDS,
-    l2_penalty: float = 1.0,
-    regime_config: RegimeConfig | None = None,
-    backtest_initial_capital: float = 10_000.0,
-    backtest_fee_pct: float = 0.10,
-    backtest_slippage_pct: float = 0.05,
-    backtest_stop_loss_atr: float | None = 1.5,
-    backtest_take_profit_atr: float | None = 3.0,
-    strategy_buy_threshold: float = 0.60,
-    strategy_sell_threshold: float = -0.60,
+    candles_by_symbol: dict[str, pd.DataFrame],
+    trades: list[dict[str, Any]],
+    journal_count: int,
+    backtest_count: int,
+    db_path: str | None,
+    history_files: list[str],
+    timeframe: str,
+    trade_source: TradeSource,
+    round_trip_cost_pct: float,
+    min_train_trades: int,
+    probability_threshold: float,
+    validated_sweep: tuple[float, ...],
+    l2_penalty: float,
+    regime_config: RegimeConfig | None,
 ) -> dict[str, Any]:
-    """Build a strictly read-only, causal regime & meta-labeling report."""
-    if trade_source not in ("journal", "backtest", "combined"):
-        raise ValueError(
-            "trade_source must be one of 'journal', 'backtest', or 'combined'"
-        )
-    if not math.isfinite(round_trip_cost_pct) or round_trip_cost_pct <= 0.0:
-        raise ValueError("round_trip_cost_pct must be finite and > 0")
-    if min_train_trades < 2:
-        raise ValueError("min_train_trades must be at least 2")
-    if not (0.0 < probability_threshold < 1.0):
-        raise ValueError("probability_threshold must be in (0, 1)")
-    validated_sweep = _validate_sweep_thresholds(sweep_thresholds)
-
-    use_history_files = history_files is not None and len(history_files) > 0
-    needs_db = (trade_source in ("journal", "combined")) or (not use_history_files)
-
-    path: Path | None = Path(db_path) if db_path is not None else None
-    if needs_db:
-        if path is None:
-            raise ValueError("db_path is required when history_files is not provided or journal is read")
-        if not path.exists():
-            raise FileNotFoundError(f"Database not found: {path}")
-
-    if use_history_files:
-        assert history_files is not None
-        candles_by_symbol = _load_candles_from_history_files(history_files)
-    else:
-        assert path is not None
-        candles_by_symbol = _read_candles_by_symbol(path, timeframe=timeframe)
-
-    trades: list[dict[str, Any]] = []
-    journal_count = 0
-    backtest_count = 0
-
-    if trade_source in ("journal", "combined"):
-        assert path is not None
-        journal_trades = _read_closed_trades(path)
-        journal_count = len(journal_trades)
-        trades.extend(journal_trades)
-
-    if trade_source in ("backtest", "combined"):
-        sim_trades = _simulate_backtest_trades(
-            candles_by_symbol,
-            initial_capital=backtest_initial_capital,
-            fee_pct=backtest_fee_pct,
-            slippage_pct=backtest_slippage_pct,
-            stop_loss_atr=backtest_stop_loss_atr,
-            take_profit_atr=backtest_take_profit_atr,
-            buy_threshold=strategy_buy_threshold,
-            sell_threshold=strategy_sell_threshold,
-        )
-        backtest_count = len(sim_trades)
-        trades.extend(sim_trades)
-
     # Sort trades chronologically by entry_time for strict walk-forward.
     parsed_trades: list[tuple[datetime, str, int, dict[str, Any]]] = []
     for idx, record in enumerate(trades):
@@ -1085,8 +1059,8 @@ def build_meta_labeling_report_from_db(
     }
 
     return {
-        "db_path": str(path) if path is not None else None,
-        "history_files": [str(item) for item in history_files] if use_history_files else [],
+        "db_path": db_path,
+        "history_files": history_files,
         "timeframe": timeframe,
         "trade_source": trade_source,
         "round_trip_cost_pct": float(round_trip_cost_pct),
@@ -1100,6 +1074,155 @@ def build_meta_labeling_report_from_db(
         "walk_forward": walk_forward,
         "advisory_digest": advisory_digest,
     }
+
+
+def build_meta_labeling_report_from_candles(
+    candles_by_symbol: Mapping[str, pd.DataFrame],
+    *,
+    timeframe: str = "1h",
+    round_trip_cost_pct: float = 0.30,
+    min_train_trades: int = 20,
+    probability_threshold: float = 0.55,
+    sweep_thresholds: Sequence[float] = DEFAULT_SWEEP_THRESHOLDS,
+    l2_penalty: float = 1.0,
+    regime_config: RegimeConfig | None = None,
+    backtest_initial_capital: float = 10_000.0,
+    backtest_fee_pct: float = 0.10,
+    backtest_slippage_pct: float = 0.05,
+    backtest_stop_loss_atr: float | None = 1.5,
+    backtest_take_profit_atr: float | None = 3.0,
+    strategy_buy_threshold: float = 0.60,
+    strategy_sell_threshold: float = -0.60,
+) -> dict[str, Any]:
+    """Build a pure in-memory, DB-free causal regime & meta-labeling report."""
+    if not math.isfinite(round_trip_cost_pct) or round_trip_cost_pct <= 0.0:
+        raise ValueError("round_trip_cost_pct must be finite and > 0")
+    if min_train_trades < 2:
+        raise ValueError("min_train_trades must be at least 2")
+    if not (0.0 < probability_threshold < 1.0):
+        raise ValueError("probability_threshold must be in (0, 1)")
+    validated_sweep = _validate_sweep_thresholds(sweep_thresholds)
+
+    normalized_candles = _normalize_in_memory_candles(candles_by_symbol)
+    sim_trades = _simulate_backtest_trades(
+        normalized_candles,
+        initial_capital=backtest_initial_capital,
+        fee_pct=backtest_fee_pct,
+        slippage_pct=backtest_slippage_pct,
+        stop_loss_atr=backtest_stop_loss_atr,
+        take_profit_atr=backtest_take_profit_atr,
+        buy_threshold=strategy_buy_threshold,
+        sell_threshold=strategy_sell_threshold,
+    )
+
+    return _evaluate_meta_labeling(
+        candles_by_symbol=normalized_candles,
+        trades=sim_trades,
+        journal_count=0,
+        backtest_count=len(sim_trades),
+        db_path=None,
+        history_files=[],
+        timeframe=timeframe,
+        trade_source="backtest",
+        round_trip_cost_pct=round_trip_cost_pct,
+        min_train_trades=min_train_trades,
+        probability_threshold=probability_threshold,
+        validated_sweep=validated_sweep,
+        l2_penalty=l2_penalty,
+        regime_config=regime_config,
+    )
+
+
+def build_meta_labeling_report_from_db(
+    db_path: str | Path | None = "data/atlas.db",
+    *,
+    timeframe: str = "5m",
+    trade_source: TradeSource = "journal",
+    history_files: Sequence[str | Path] | None = None,
+    round_trip_cost_pct: float = 0.30,
+    min_train_trades: int = 20,
+    probability_threshold: float = 0.55,
+    sweep_thresholds: Sequence[float] = DEFAULT_SWEEP_THRESHOLDS,
+    l2_penalty: float = 1.0,
+    regime_config: RegimeConfig | None = None,
+    backtest_initial_capital: float = 10_000.0,
+    backtest_fee_pct: float = 0.10,
+    backtest_slippage_pct: float = 0.05,
+    backtest_stop_loss_atr: float | None = 1.5,
+    backtest_take_profit_atr: float | None = 3.0,
+    strategy_buy_threshold: float = 0.60,
+    strategy_sell_threshold: float = -0.60,
+) -> dict[str, Any]:
+    """Build a strictly read-only, causal regime & meta-labeling report."""
+    if trade_source not in ("journal", "backtest", "combined"):
+        raise ValueError(
+            "trade_source must be one of 'journal', 'backtest', or 'combined'"
+        )
+    if not math.isfinite(round_trip_cost_pct) or round_trip_cost_pct <= 0.0:
+        raise ValueError("round_trip_cost_pct must be finite and > 0")
+    if min_train_trades < 2:
+        raise ValueError("min_train_trades must be at least 2")
+    if not (0.0 < probability_threshold < 1.0):
+        raise ValueError("probability_threshold must be in (0, 1)")
+    validated_sweep = _validate_sweep_thresholds(sweep_thresholds)
+
+    use_history_files = history_files is not None and len(history_files) > 0
+    needs_db = (trade_source in ("journal", "combined")) or (not use_history_files)
+
+    path: Path | None = Path(db_path) if db_path is not None else None
+    if needs_db:
+        if path is None:
+            raise ValueError("db_path is required when history_files is not provided or journal is read")
+        if not path.exists():
+            raise FileNotFoundError(f"Database not found: {path}")
+
+    if use_history_files:
+        assert history_files is not None
+        candles_by_symbol = _load_candles_from_history_files(history_files)
+    else:
+        assert path is not None
+        candles_by_symbol = _read_candles_by_symbol(path, timeframe=timeframe)
+
+    trades: list[dict[str, Any]] = []
+    journal_count = 0
+    backtest_count = 0
+
+    if trade_source in ("journal", "combined"):
+        assert path is not None
+        journal_trades = _read_closed_trades(path)
+        journal_count = len(journal_trades)
+        trades.extend(journal_trades)
+
+    if trade_source in ("backtest", "combined"):
+        sim_trades = _simulate_backtest_trades(
+            candles_by_symbol,
+            initial_capital=backtest_initial_capital,
+            fee_pct=backtest_fee_pct,
+            slippage_pct=backtest_slippage_pct,
+            stop_loss_atr=backtest_stop_loss_atr,
+            take_profit_atr=backtest_take_profit_atr,
+            buy_threshold=strategy_buy_threshold,
+            sell_threshold=strategy_sell_threshold,
+        )
+        backtest_count = len(sim_trades)
+        trades.extend(sim_trades)
+
+    return _evaluate_meta_labeling(
+        candles_by_symbol=candles_by_symbol,
+        trades=trades,
+        journal_count=journal_count,
+        backtest_count=backtest_count,
+        db_path=str(path) if path is not None else None,
+        history_files=[str(item) for item in history_files] if use_history_files else [],
+        timeframe=timeframe,
+        trade_source=trade_source,
+        round_trip_cost_pct=round_trip_cost_pct,
+        min_train_trades=min_train_trades,
+        probability_threshold=probability_threshold,
+        validated_sweep=validated_sweep,
+        l2_penalty=l2_penalty,
+        regime_config=regime_config,
+    )
 
 
 def _fmt_pct(value: Any) -> str:

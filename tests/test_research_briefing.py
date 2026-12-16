@@ -405,3 +405,117 @@ def test_cli_news_file_fails_closed_on_db_and_missing_files(tmp_path: Path) -> N
         _load_news_items_from_file(str(db_news), fallback_time=BASE_TS)
     with pytest.raises(FileNotFoundError):
         _load_news_items_from_file(str(missing_news), fallback_time=BASE_TS)
+
+def test_unified_research_briefing_includes_per_timeframe_meta_labeling_digest() -> None:
+    count = 320
+    btc = build_multi_asset_bundle(
+        spec=AssetInstrumentSpec(symbol="BTCUSDT", asset_class="CRYPTO", native_timeframe="1h"),
+        chunks=[_make_trending_frame(count=count, base_price=70000.0, drift=0.0015, amp=0.008)],
+    )
+    eth = build_multi_asset_bundle(
+        spec=AssetInstrumentSpec(symbol="ETHUSDT", asset_class="CRYPTO", native_timeframe="1h"),
+        chunks=[_make_trending_frame(count=count, base_price=3500.0, drift=-0.0010, amp=0.007)],
+    )
+    eval_time = BASE_TS + timedelta(hours=count)
+
+    briefing = build_unified_research_briefing(
+        bundles=[btc, eth],
+        generated_at=eval_time,
+        include_meta_labeling=True,
+        meta_labeling_min_train=6,
+        meta_labeling_threshold=0.55,
+    )
+
+    assert len(briefing.meta_labeling_digests) == 1
+    digest = briefing.meta_labeling_digests[0]
+    assert digest["mode"] == "read_only_advisory"
+    assert digest["execution_authority"] == "none"
+    assert digest["timeframe"] == "1h"
+    assert digest["status"] == "ok"
+
+    parsed = json.loads(json.dumps(briefing.to_dict(), allow_nan=False))
+    assert len(parsed["meta_labeling_digests"]) == 1
+    assert parsed["meta_labeling_digests"][0]["timeframe"] == "1h"
+
+    md = briefing.format_markdown()
+    assert "## 5. Offline Meta-Labeling Advisory Digest (Read-Only)" in md
+    assert "`1h`" in md
+
+
+def test_cli_meta_labeling_flags_and_fail_closed_validation(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from app.analysis.research_briefing import main as cli_main
+
+    frame = _make_trending_frame(count=300, base_price=65000.0, drift=0.0012, amp=0.008)
+    csv_path = tmp_path / "BTCUSDT_1h.csv"
+    frame.to_csv(csv_path, index=False)
+
+    assert (
+        cli_main(
+            [
+                "--asset",
+                f"BTCUSDT:CRYPTO:1h:{csv_path}",
+                "--include-meta-labeling",
+                "--meta-labeling-min-train",
+                "4",
+                "--format",
+                "json",
+            ]
+        )
+        == 0
+    )
+    out_payload = json.loads(capsys.readouterr().out)
+    assert len(out_payload["meta_labeling_digests"]) == 1
+    assert out_payload["meta_labeling_digests"][0]["execution_authority"] == "none"
+
+    # Pre-computed JSON digest file works
+    digest_file = tmp_path / "ml_digest.json"
+    digest_file.write_text(
+        json.dumps({"advisory_digest": out_payload["meta_labeling_digests"][0]}),
+        encoding="utf-8",
+    )
+    assert (
+        cli_main(
+            [
+                "--asset",
+                f"BTCUSDT:CRYPTO:1h:{csv_path}",
+                "--meta-labeling-file",
+                str(digest_file),
+                "--format",
+                "markdown",
+            ]
+        )
+        == 0
+    )
+    md = capsys.readouterr().out
+    assert "## 5. Offline Meta-Labeling Advisory Digest (Read-Only)" in md
+
+    # Database extensions and non-advisory payloads fail closed
+    db_path = tmp_path / "forbidden.db"
+    db_path.write_bytes(b"")
+    with pytest.raises((ValueError, SystemExit)):
+        cli_main(
+            [
+                "--asset",
+                f"BTCUSDT:CRYPTO:1h:{csv_path}",
+                "--meta-labeling-file",
+                str(db_path),
+            ]
+        )
+
+    bad_digest = tmp_path / "bad_digest.json"
+    bad_digest.write_text(
+        json.dumps({"execution_authority": "live", "headline": "bad"}),
+        encoding="utf-8",
+    )
+    with pytest.raises((ValueError, SystemExit)):
+        cli_main(
+            [
+                "--asset",
+                f"BTCUSDT:CRYPTO:1h:{csv_path}",
+                "--meta-labeling-file",
+                str(bad_digest),
+            ]
+        )
+

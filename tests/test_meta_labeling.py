@@ -3,6 +3,8 @@ import hashlib
 import json
 import math
 import sqlite3
+
+import pandas as pd
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -12,6 +14,7 @@ import pytest
 
 from app.analysis.meta_labeling import (
     FEATURE_NAMES,
+    build_meta_labeling_report_from_candles,
     build_meta_labeling_report_from_db,
     format_meta_labeling_markdown,
     main,
@@ -359,3 +362,27 @@ def test_determinism_and_cli_sources(tmp_path, capsys):
         check=False,
     )
     assert proc.returncode == 0, proc.stderr
+
+def test_in_memory_candles_report_is_db_free_and_deterministic():
+    candles_btc = pd.DataFrame(_generate_candles(280, step_minutes=60))
+    candles_eth = pd.DataFrame(_generate_candles(280, step_minutes=60))
+
+    rep1 = build_meta_labeling_report_from_candles(
+        {"BTCUSDT": candles_btc, "ETHUSDT": candles_eth},
+        timeframe="1h",
+        min_train_trades=6,
+    )
+    rep2 = build_meta_labeling_report_from_candles(
+        {"BTCUSDT": candles_btc, "ETHUSDT": candles_eth},
+        timeframe="1h",
+        min_train_trades=6,
+    )
+    assert rep1["db_path"] is None
+    assert rep1["history_files"] == []
+    assert rep1["trade_source"] == "backtest"
+    assert rep1["candle_counts"] == {"BTCUSDT": 280, "ETHUSDT": 280}
+    assert rep1["advisory_digest"]["execution_authority"] == "none"
+    assert json.dumps(rep1, sort_keys=True, allow_nan=False) == json.dumps(
+        rep2, sort_keys=True, allow_nan=False
+    )
+
