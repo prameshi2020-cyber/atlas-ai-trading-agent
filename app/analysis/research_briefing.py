@@ -669,7 +669,7 @@ def _load_news_items_from_file(raw_path: str, *, fallback_time: datetime) -> lis
             if published_raw is None:
                 published_at = fallback_time
             else:
-                published_at = pd.Timestamp(published_raw).to_pydatetime()
+                published_at = pd.Timestamp(published_raw).floor("us").to_pydatetime()
                 if published_at.tzinfo is None:
                     published_at = published_at.replace(tzinfo=timezone.utc)
             items.append(
