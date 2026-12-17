@@ -990,6 +990,7 @@ def _evaluate_meta_labeling(
     l2_penalty: float,
     calibrate_probabilities: bool,
     regime_config: RegimeConfig | None,
+    purge_open_trades: bool = True,
 ) -> dict[str, Any]:
     # Sort trades chronologically by entry_time for strict walk-forward.
     parsed_trades: list[tuple[datetime, str, int, dict[str, Any]]] = []
@@ -1026,6 +1027,10 @@ def _evaluate_meta_labeling(
         except (ValueError, TypeError, KeyError):
             continue
 
+        exit_dt = _parse_timestamp(record.get("exit_time"))
+        if exit_dt is not None and exit_dt < entry_dt:
+            exit_dt = None
+
         momentum_10 = float(ind_df.iloc[-1]["momentum_10"])
         atr_to_cost = snapshot.atr_pct / float(round_trip_cost_pct)
         alignment = _side_trend_alignment(side, snapshot.trend_direction)
@@ -1035,6 +1040,8 @@ def _evaluate_meta_labeling(
                 "symbol": symbol,
                 "side": side,
                 "source": source_tag,
+                "entry_dt": entry_dt,
+                "exit_dt": exit_dt,
                 "entry_time": entry_dt.isoformat(),
                 "pnl": float(pnl),
                 "fee": float(fee),
@@ -1077,6 +1084,11 @@ def _evaluate_meta_labeling(
             "oos_trades": 0,
             "probability_threshold": probability_threshold,
             "calibrate_probabilities": bool(calibrate_probabilities),
+            "purge_open_trades": bool(purge_open_trades),
+            "purged_open_trade_refs": 0,
+            "missing_exit_time_trades": sum(
+                1 for row in matched_rows if row["exit_dt"] is None
+            ),
             "baseline_oos": _summarize_subset([]),
             "filtered_oos": _summarize_subset([]),
             "p_win_distribution": p_win_dist,
@@ -1095,16 +1107,42 @@ def _evaluate_meta_labeling(
         inner_start = max(2, min(6, min_train_trades // 2))
         oof_logit_stream: list[float] = []
         oof_label_stream: list[float] = []
+        pending_oof: list[tuple[datetime, float, float]] = []
+        purged_open_refs_total = 0
+        missing_exit_trades = sum(
+            1 for r in matched_rows if r["exit_dt"] is None
+        )
+
         if calibrate_probabilities:
             for k in range(inner_start, min_train_trades):
-                z_k, _, _ = _fit_predict_logistic_l2(
-                    feature_matrix[:k],
-                    labels[:k],
-                    feature_matrix[k],
-                    l2_penalty=l2_penalty,
-                )
-                oof_logit_stream.append(z_k)
-                oof_label_stream.append(float(labels[k]))
+                if purge_open_trades:
+                    cur_entry = matched_rows[k]["entry_dt"]
+                    closed_idx = [
+                        j
+                        for j in range(k)
+                        if matched_rows[j]["exit_dt"] is not None
+                        and matched_rows[j]["exit_dt"] < cur_entry
+                    ]
+                    if len(closed_idx) < 2:
+                        continue
+                    z_k, _, _ = _fit_predict_logistic_l2(
+                        feature_matrix[closed_idx],
+                        labels[closed_idx],
+                        feature_matrix[k],
+                        l2_penalty=l2_penalty,
+                    )
+                    ex_k = matched_rows[k]["exit_dt"]
+                    if ex_k is not None:
+                        pending_oof.append((ex_k, float(z_k), float(labels[k])))
+                else:
+                    z_k, _, _ = _fit_predict_logistic_l2(
+                        feature_matrix[:k],
+                        labels[:k],
+                        feature_matrix[k],
+                        l2_penalty=l2_penalty,
+                    )
+                    oof_logit_stream.append(z_k)
+                    oof_label_stream.append(float(labels[k]))
 
         oos_rows: list[dict[str, Any]] = []
         filtered_rows: list[dict[str, Any]] = []
@@ -1112,12 +1150,45 @@ def _evaluate_meta_labeling(
         weight_history: list[np.ndarray] = []
 
         for i in range(min_train_trades, len(matched_rows)):
-            raw_logit, raw_p_win, weights = _fit_predict_logistic_l2(
-                feature_matrix[:i],
-                labels[:i],
-                feature_matrix[i],
-                l2_penalty=l2_penalty,
-            )
+            row = matched_rows[i]
+            if purge_open_trades:
+                cur_entry = row["entry_dt"]
+                # Release pending OOF logits only after exit_dt < cur_entry.
+                if calibrate_probabilities and pending_oof:
+                    still_pending: list[tuple[datetime, float, float]] = []
+                    for ex_dt, z_val, y_val in pending_oof:
+                        if ex_dt < cur_entry:
+                            oof_logit_stream.append(z_val)
+                            oof_label_stream.append(y_val)
+                        else:
+                            still_pending.append((ex_dt, z_val, y_val))
+                    pending_oof = still_pending
+
+                train_idx = [
+                    j
+                    for j in range(i)
+                    if matched_rows[j]["exit_dt"] is not None
+                    and matched_rows[j]["exit_dt"] < cur_entry
+                ]
+                purged_open_refs_total += i - len(train_idx)
+                if train_idx:
+                    raw_logit, raw_p_win, weights = _fit_predict_logistic_l2(
+                        feature_matrix[train_idx],
+                        labels[train_idx],
+                        feature_matrix[i],
+                        l2_penalty=l2_penalty,
+                    )
+                else:
+                    raw_logit = 0.0
+                    raw_p_win = 0.5
+                    weights = np.zeros(len(FEATURE_NAMES), dtype=float)
+            else:
+                raw_logit, raw_p_win, weights = _fit_predict_logistic_l2(
+                    feature_matrix[:i],
+                    labels[:i],
+                    feature_matrix[i],
+                    l2_penalty=l2_penalty,
+                )
             weight_history.append(weights)
 
             if calibrate_probabilities:
@@ -1130,13 +1201,17 @@ def _evaluate_meta_labeling(
                     if platt_active
                     else raw_p_win
                 )
-                oof_logit_stream.append(raw_logit)
-                oof_label_stream.append(float(labels[i]))
+                if purge_open_trades:
+                    if row["exit_dt"] is not None:
+                        pending_oof.append(
+                            (row["exit_dt"], float(raw_logit), float(labels[i]))
+                        )
+                else:
+                    oof_logit_stream.append(raw_logit)
+                    oof_label_stream.append(float(labels[i]))
             else:
                 platt_a, platt_b, platt_active = 1.0, 0.0, False
                 p_win = raw_p_win
-
-            row = matched_rows[i]
             accepted = p_win >= probability_threshold
             oos_rows.append(row)
             if accepted:
@@ -1180,6 +1255,9 @@ def _evaluate_meta_labeling(
             "oos_trades": len(oos_rows),
             "probability_threshold": probability_threshold,
             "calibrate_probabilities": bool(calibrate_probabilities),
+            "purge_open_trades": bool(purge_open_trades),
+            "purged_open_trade_refs": int(purged_open_refs_total),
+            "missing_exit_time_trades": int(missing_exit_trades),
             "baseline_oos": _summarize_subset(oos_rows),
             "filtered_oos": _summarize_subset(filtered_rows),
             "p_win_distribution": p_win_dist,
@@ -1228,6 +1306,7 @@ def build_meta_labeling_report_from_candles(
     sweep_thresholds: Sequence[float] = DEFAULT_SWEEP_THRESHOLDS,
     l2_penalty: float = 1.0,
     calibrate_probabilities: bool = True,
+    purge_open_trades: bool = True,
     regime_config: RegimeConfig | None = None,
     backtest_initial_capital: float = 10_000.0,
     backtest_fee_pct: float = 0.10,
@@ -1274,6 +1353,7 @@ def build_meta_labeling_report_from_candles(
         l2_penalty=l2_penalty,
         calibrate_probabilities=calibrate_probabilities,
         regime_config=regime_config,
+        purge_open_trades=purge_open_trades,
     )
 
 
@@ -1289,6 +1369,7 @@ def build_meta_labeling_report_from_db(
     sweep_thresholds: Sequence[float] = DEFAULT_SWEEP_THRESHOLDS,
     l2_penalty: float = 1.0,
     calibrate_probabilities: bool = True,
+    purge_open_trades: bool = True,
     regime_config: RegimeConfig | None = None,
     backtest_initial_capital: float = 10_000.0,
     backtest_fee_pct: float = 0.10,
@@ -1368,6 +1449,7 @@ def build_meta_labeling_report_from_db(
         l2_penalty=l2_penalty,
         calibrate_probabilities=calibrate_probabilities,
         regime_config=regime_config,
+        purge_open_trades=purge_open_trades,
     )
 
 
@@ -1437,6 +1519,9 @@ def format_meta_labeling_markdown(
         f"- Total candidate trades: **{payload.get('total_closed_trades', 0)}** "
         f"(journal: `{payload.get('journal_trades', 0)}`, backtest: `{payload.get('backtest_trades', 0)}`)",
         f"- Causal regime-matched trades: **{payload.get('matched_trades', 0)}**",
+        f"- Purge open trades (anti-leakage): **`{(payload.get('walk_forward') or {}).get('purge_open_trades', True)}`** "
+        f"(purged refs: `{(payload.get('walk_forward') or {}).get('purged_open_trade_refs', 0)}`, "
+        f"missing exit_time: `{(payload.get('walk_forward') or {}).get('missing_exit_time_trades', 0)}`)",
         "",
         "## Performance by Market Regime",
         "",
@@ -1617,6 +1702,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Disable causal out-of-sample Platt scaling and use raw logistic probabilities.",
     )
     parser.add_argument(
+        "--no-purge",
+        action="store_true",
+        help="Disable purging of still-open overlapping trades (legacy comparison only; risks look-ahead leakage).",
+    )
+    parser.add_argument(
         "--sweep-thresholds",
         type=_parse_sweep_arg,
         default=DEFAULT_SWEEP_THRESHOLDS,
@@ -1647,6 +1737,7 @@ def main(argv: list[str] | None = None) -> int:
         probability_threshold=args.threshold,
         sweep_thresholds=args.sweep_thresholds,
         calibrate_probabilities=not args.no_calibrate,
+        purge_open_trades=not args.no_purge,
         backtest_fee_pct=args.fee_pct,
         backtest_slippage_pct=args.slippage_pct,
         backtest_stop_loss_atr=args.stop_loss_atr,

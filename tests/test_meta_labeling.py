@@ -412,3 +412,137 @@ def test_in_memory_candles_report_is_db_free_and_deterministic():
     assert json.dumps(rep1, sort_keys=True, allow_nan=False) == json.dumps(
         rep2, sort_keys=True, allow_nan=False
     )
+def _populate_cross_symbol_overlap_db(
+    path: Path,
+    *,
+    spanning_pnl: float,
+    missing_exit: bool = False,
+) -> Path:
+    conn = sqlite3.connect(str(path))
+    try:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS market_candles (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                symbol TEXT NOT NULL,
+                timeframe TEXT NOT NULL,
+                open REAL NOT NULL,
+                high REAL NOT NULL,
+                low REAL NOT NULL,
+                close REAL NOT NULL,
+                volume REAL NOT NULL,
+                timestamp TEXT NOT NULL,
+                UNIQUE(symbol, timeframe, timestamp)
+            );
+            CREATE TABLE IF NOT EXISTS trade_journal (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                symbol TEXT NOT NULL,
+                side TEXT NOT NULL,
+                quantity REAL NOT NULL,
+                entry_price REAL NOT NULL,
+                exit_price REAL NOT NULL,
+                entry_time TEXT NOT NULL,
+                exit_time TEXT,
+                pnl REAL NOT NULL,
+                fee REAL NOT NULL,
+                status TEXT NOT NULL,
+                exit_reason TEXT
+            );
+            """
+        )
+        candles = _generate_candles(120, step_minutes=5)
+        for sym in ("BTCUSDT", "ETHUSDT"):
+            for row in candles:
+                conn.execute(
+                    """
+                    INSERT INTO market_candles (
+                        symbol, timeframe, open, high, low, close, volume, timestamp
+                    ) VALUES (?, '5m', ?, ?, ?, ?, ?, ?)
+                    """,
+                    (sym, row["open"], row["high"], row["low"], row["close"], row["volume"], row["timestamp"]),
+                )
+
+        # Closed BTC trades spaced 2 bars apart (strictly non-overlapping).
+        btc_bars = [60, 62, 64, 66, 68, 70, 72, 74, 76, 78, 80, 82, 97]
+        for k, entry_idx in enumerate(btc_bars):
+            side = "LONG" if k % 2 == 0 else "SHORT"
+            pnl = 15.0 if k % 2 == 0 else -10.0
+            conn.execute(
+                """
+                INSERT INTO trade_journal (
+                    symbol, side, quantity, entry_price, exit_price,
+                    entry_time, exit_time, pnl, fee, status, exit_reason
+                ) VALUES ('BTCUSDT', ?, 1.0, 100.0, 101.0, ?, ?, ?, 0.3, 'CLOSED', 'signal')
+                """,
+                (side, candles[entry_idx]["timestamp"], candles[entry_idx + 1]["timestamp"], pnl),
+            )
+
+        # Spanning ETH trade entering at bar 71 (inside warmup) and still open until bar 95 (or NULL exit_time).
+        eth_exit = None if missing_exit else candles[95]["timestamp"]
+        conn.execute(
+            """
+            INSERT INTO trade_journal (
+                symbol, side, quantity, entry_price, exit_price,
+                entry_time, exit_time, pnl, fee, status, exit_reason
+            ) VALUES ('ETHUSDT', 'LONG', 1.0, 100.0, 102.0, ?, ?, ?, 0.3, 'CLOSED', 'signal')
+            """,
+            (candles[71]["timestamp"], eth_exit, spanning_pnl),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return path
+
+
+def test_purge_open_trades_blocks_cross_symbol_and_platt_leakage(tmp_path, capsys):
+    db_pos = _populate_cross_symbol_overlap_db(tmp_path / "span_pos.db", spanning_pnl=500.0)
+    db_neg = _populate_cross_symbol_overlap_db(tmp_path / "span_neg.db", spanning_pnl=-500.0)
+
+    rep_pos = build_meta_labeling_report_from_db(db_pos, timeframe="5m", min_train_trades=10)
+    rep_neg = build_meta_labeling_report_from_db(db_neg, timeframe="5m", min_train_trades=10)
+
+    assert rep_pos["walk_forward"]["purge_open_trades"] is True
+    assert rep_pos["walk_forward"]["purged_open_trade_refs"] >= 3
+
+    # Trades at bars 78, 80, 82 are entered while the ETH trade (71..95) is still open.
+    preds_pos = rep_pos["walk_forward"]["predictions"][:3]
+    preds_neg = rep_neg["walk_forward"]["predictions"][:3]
+    assert len(preds_pos) == 3
+    for p1, p2 in zip(preds_pos, preds_neg):
+        assert p1["raw_p_win"] == p2["raw_p_win"]
+        assert p1["p_win"] == p2["p_win"]
+
+    # Legacy purge_open_trades=False reproduces the leakage (proves test sensitivity).
+    leg_pos = build_meta_labeling_report_from_db(
+        db_pos, timeframe="5m", min_train_trades=10, purge_open_trades=False
+    )
+    leg_neg = build_meta_labeling_report_from_db(
+        db_neg, timeframe="5m", min_train_trades=10, purge_open_trades=False
+    )
+    assert leg_pos["walk_forward"]["purge_open_trades"] is False
+    assert leg_pos["walk_forward"]["purged_open_trade_refs"] == 0
+    assert (
+        leg_pos["walk_forward"]["predictions"][0]["raw_p_win"]
+        != leg_neg["walk_forward"]["predictions"][0]["raw_p_win"]
+    )
+
+    # CLI --no-purge flag wiring check.
+    assert main(["--db", str(db_pos), "--timeframe", "5m", "--min-train", "10", "--no-purge", "--json"]) == 0
+    cli_out = json.loads(capsys.readouterr().out)
+    assert cli_out["walk_forward"]["purge_open_trades"] is False
+
+
+def test_purge_open_trades_missing_exit_time_fails_closed(tmp_path):
+    db_pos = _populate_cross_symbol_overlap_db(
+        tmp_path / "null_pos.db", spanning_pnl=999.0, missing_exit=True
+    )
+    db_neg = _populate_cross_symbol_overlap_db(
+        tmp_path / "null_neg.db", spanning_pnl=-999.0, missing_exit=True
+    )
+
+    rep_pos = build_meta_labeling_report_from_db(db_pos, timeframe="5m", min_train_trades=10)
+    rep_neg = build_meta_labeling_report_from_db(db_neg, timeframe="5m", min_train_trades=10)
+
+    assert rep_pos["walk_forward"]["missing_exit_time_trades"] == 1
+    assert rep_pos["walk_forward"]["predictions"] == rep_neg["walk_forward"]["predictions"]
+    json.dumps(rep_pos, allow_nan=False)
