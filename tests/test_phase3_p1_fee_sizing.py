@@ -182,3 +182,79 @@ def test_sell_fee_accounting_remains_unchanged():
     assert broker.cash == pytest.approx(
         cash_before_close + opened.result.quantity * 110.0 - expected_sell_fee
     )
+
+
+def test_tight_cash_fee_and_slippage_executes_end_to_end_without_rejection():
+    cash = 1_000.0
+    broker = PaperBroker(initial_cash=cash, fee_rate=0.002, slippage_bps=25.0)
+    risk_mgr = RiskManager(
+        initial_equity=cash,
+        config=RiskConfig(
+            risk_per_trade=0.50,
+            maximum_position_pct=1.0,
+            minimum_position_size=0.0,
+            max_concurrent_positions=1,
+            daily_loss_limit_pct=0.20,
+            max_drawdown_pct=0.50,
+        ),
+    )
+    engine = ExecutionEngine(
+        broker=broker,
+        risk_manager=risk_mgr,
+        position_manager=PositionManager(),
+    )
+
+    opened = engine.open_position(
+        symbol="BTCUSDT",
+        side="LONG",
+        entry_price=33.333333,
+        stop_price=32.5,
+        timestamp=TS,
+        order_id="p3-p1-tight-cash-slip-1",
+    )
+
+    assert opened.result.success is True
+    assert opened.result.quantity > 0.0
+    assert broker.cash >= 0.0
+
+
+def test_decimal_precision_cash_and_fee_cap_invariant():
+    cash = 1_000.0
+    entry_price = 33.333333
+    stop_price = 32.0
+    fee_pct = 0.1
+    fee_rate = 0.001
+    slippage_bps = 5.0
+
+    qty_no_fee, _, _ = calculate_position_size(
+        equity=cash,
+        entry_price=entry_price,
+        stop_price=stop_price,
+        risk_per_trade=0.50,
+        maximum_position_pct=1.0,
+        minimum_position_size=0.0,
+        fee_rate=0.0,
+        fee_pct=0.0,
+        cash_available=cash,
+        slippage_bps=0.0,
+    )
+    qty_with_fee, _, _ = calculate_position_size(
+        equity=cash,
+        entry_price=entry_price,
+        stop_price=stop_price,
+        risk_per_trade=0.50,
+        maximum_position_pct=1.0,
+        minimum_position_size=0.0,
+        fee_rate=fee_rate,
+        fee_pct=fee_pct,
+        cash_available=cash,
+        slippage_bps=slippage_bps,
+    )
+
+    eff_buy_price = entry_price * (1.0 + slippage_bps / 10_000.0)
+    notional = qty_with_fee * eff_buy_price
+    fee = notional * fee_pct / 100.0
+
+    assert qty_with_fee > 0.0
+    assert qty_with_fee <= qty_no_fee
+    assert notional + fee <= cash
