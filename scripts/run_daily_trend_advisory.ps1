@@ -2,7 +2,16 @@
 .SYNOPSIS
     Offline, advisory-only daily trend ATR report runner for the core 3-asset basket
     (BTCUSDT, ETHUSDT, PAXGUSDT). Never places orders or touches data\atlas.db.
+
+.PARAMETER UpdateData
+    Optional switch. When provided, updates the core-3 daily research CSVs from
+    public data.binance.vision archives before generating the advisory report.
 #>
+[CmdletBinding()]
+param(
+    [switch]$UpdateData
+)
+
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
@@ -16,6 +25,18 @@ if (-not (Test-Path -LiteralPath $pythonExe)) {
 
 $dbPath = Join-Path $repoRoot "data\atlas.db"
 $dbHashBefore = if (Test-Path -LiteralPath $dbPath) { (Get-FileHash -Path $dbPath -Algorithm SHA256).Hash } else { $null }
+
+if ($UpdateData) {
+    $updaterScript = Join-Path $repoRoot "scripts\update_daily_research_csv.py"
+    if (-not (Test-Path -LiteralPath $updaterScript)) {
+        throw "CSV updater script not found: $updaterScript"
+    }
+    Write-Host "=== Updating Core-3 Daily Research CSVs (-UpdateData) ===" -ForegroundColor Cyan
+    & $pythonExe $updaterScript | Out-Host
+    if ($LASTEXITCODE -ne 0) {
+        throw "CSV update failed (exit $LASTEXITCODE); aborting advisory report (fail-closed)."
+    }
+}
 
 $outDir = Join-Path $repoRoot "reports\daily_trend_advisory"
 New-Item -ItemType Directory -Path $outDir -Force | Out-Null
