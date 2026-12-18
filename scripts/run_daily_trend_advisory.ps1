@@ -73,6 +73,55 @@ if ($null -ne $dbHashBefore) {
     }
 }
 
+# --- Optional Non-Blocking Core-3 Correlation & Trigger Radar ---
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$radarScript = Join-Path $repoRoot "scripts\run_core3_correlation_radar.py"
+$radarSrcDir = Join-Path $repoRoot "data\research_ohlcv_ext"
+$radarStageDir = Join-Path $repoRoot ".tmp_core3_radar_stage"
+$radarOutDir = Join-Path $repoRoot "reports\core3_correlation_radar"
+$radarAdvisoryJson = if (Get-Variable -Name "jsonLatest" -ErrorAction SilentlyContinue) { $jsonLatest } else { Join-Path $repoRoot "reports\daily_trend_advisory\latest_core3.json" }
+$radarPython = if (Get-Variable -Name "pythonExe" -ErrorAction SilentlyContinue) { $pythonExe } else { Join-Path $repoRoot ".venv\Scripts\python.exe" }
+
+if (Test-Path -LiteralPath $radarScript) {
+    try {
+        if (Test-Path -LiteralPath $radarStageDir) {
+            Remove-Item -LiteralPath $radarStageDir -Recurse -Force
+        }
+        New-Item -ItemType Directory -Path $radarStageDir -Force | Out-Null
+
+        $radarMap = @{
+            "BTCUSDT_1d.csv"  = Join-Path $radarSrcDir "BTCUSDT_1d_6y.csv"
+            "ETHUSDT_1d.csv"  = Join-Path $radarSrcDir "ETHUSDT_1d_6y.csv"
+            "PAXGUSDT_1d.csv" = Join-Path $radarSrcDir "PAXGUSDT_1d_6y.csv"
+        }
+
+        foreach ($entry in $radarMap.GetEnumerator()) {
+            if (-not (Test-Path -LiteralPath $entry.Value)) {
+                throw "Missing source CSV: $($entry.Value)"
+            }
+            $dst = Join-Path $radarStageDir $entry.Key
+            New-Item -ItemType HardLink -Path $dst -Target $entry.Value | Out-Null
+        }
+
+        & $radarPython $radarScript `
+            --data-dir $radarStageDir `
+            --advisory-json $radarAdvisoryJson `
+            --output-dir $radarOutDir
+
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning "[RADAR_NON_BLOCKING] exited with code $LASTEXITCODE; keeping primary advisory intact."
+        }
+    }
+    catch {
+        Write-Warning "[RADAR_NON_BLOCKING] failed: $($_.Exception.Message)"
+    }
+    finally {
+        if (Test-Path -LiteralPath $radarStageDir) {
+            Remove-Item -LiteralPath $radarStageDir -Recurse -Force
+        }
+    }
+}
+
 Write-Host "`nSaved advisory reports:" -ForegroundColor Green
 Write-Host "  - $mdDated"
 Write-Host "  - $jsonDated"
