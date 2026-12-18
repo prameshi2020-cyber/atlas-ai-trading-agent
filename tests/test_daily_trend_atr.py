@@ -324,3 +324,32 @@ def test_report_aligns_assets_with_different_start_dates() -> None:
     assert rep.window_start == "2024-03-16"
     assert rep.evaluated_bars == 45
     assert len(rep.assets) == 2
+
+
+def test_report_computes_trigger_distance_for_cash_and_long_states() -> None:
+    # Monotonic uptrend -> LONG state, close well above lower band -> positive buffer
+    up_closes = [100.0 + i * 1.0 for i in range(90)]
+    # Monotonic downtrend -> CASH state, close below upper band -> positive distance to BUY
+    down_closes = [200.0 - i * 1.0 for i in range(90)]
+    rep = run_daily_trend_report(
+        {
+            "LONGASSET": _make_ohlcv(up_closes, spread=1.0),
+            "CASHASSET": _make_ohlcv(down_closes, spread=1.0),
+        },
+        start_idx=55,
+    )
+    by_sym = {a.symbol: a for a in rep.assets}
+    assert by_sym["LONGASSET"].latest_state == "LONG"
+    assert by_sym["LONGASSET"].latest_distance_to_trigger_pct is not None
+    assert by_sym["LONGASSET"].latest_distance_to_trigger_pct > 0.0
+
+    assert by_sym["CASHASSET"].latest_state == "CASH"
+    assert by_sym["CASHASSET"].latest_distance_to_trigger_pct is not None
+    assert by_sym["CASHASSET"].latest_distance_to_trigger_pct > 0.0
+
+    md = rep.format_markdown()
+    assert "Trigger Dist" in md
+    assert "vs SELL" in md
+    assert "to BUY" in md
+    payload = rep.to_dict()
+    assert all("latest_distance_to_trigger_pct" in a for a in payload["assets"])

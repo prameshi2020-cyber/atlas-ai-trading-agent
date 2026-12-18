@@ -218,6 +218,7 @@ class AssetDailyTrendSummary:
     latest_atr: float | None
     latest_upper_band: float | None
     latest_lower_band: float | None
+    latest_distance_to_trigger_pct: float | None
     latest_reasons: list[str]
 
     def to_dict(self) -> dict[str, Any]:
@@ -238,6 +239,11 @@ class AssetDailyTrendSummary:
             "latest_atr": round(self.latest_atr, 8) if self.latest_atr is not None else None,
             "latest_upper_band": round(self.latest_upper_band, 8) if self.latest_upper_band is not None else None,
             "latest_lower_band": round(self.latest_lower_band, 8) if self.latest_lower_band is not None else None,
+            "latest_distance_to_trigger_pct": (
+                round(self.latest_distance_to_trigger_pct, 4)
+                if self.latest_distance_to_trigger_pct is not None
+                else None
+            ),
             "latest_reasons": list(self.latest_reasons),
         }
 
@@ -324,8 +330,8 @@ class DailyTrendReport:
             "",
             "## Per-Asset Performance & Latest Causal State",
             "",
-            "| Symbol | B&H CAGR/DD/S | Strat CAGR/DD/S | Trades | Exp% | State | Latest Signal | Close | Band [Low, High] |",
-            "| :--- | :---: | :---: | ---: | ---: | :---: | :---: | ---: | :---: |",
+            "| Symbol | B&H CAGR/DD/S | Strat CAGR/DD/S | Trades | Exp% | State | Latest Signal | Close | Band [Low, High] | Trigger Dist |",
+            "| :--- | :---: | :---: | ---: | ---: | :---: | :---: | ---: | :---: | :---: |",
         ]
         for a in self.assets:
             bh_s = f"{a.buy_and_hold.cagr_pct:+.1f}% / {a.buy_and_hold.max_drawdown_pct:.1f}% / {a.buy_and_hold.sharpe:.2f}"
@@ -335,8 +341,14 @@ class DailyTrendReport:
                 if (a.latest_lower_band is not None and a.latest_upper_band is not None)
                 else "n/a"
             )
+            if a.latest_distance_to_trigger_pct is None:
+                trig_s = "n/a"
+            elif a.latest_state == "CASH":
+                trig_s = f"{a.latest_distance_to_trigger_pct:+.1f}% to BUY"
+            else:
+                trig_s = f"{a.latest_distance_to_trigger_pct:+.1f}% vs SELL"
             lines.append(
-                f"| `{a.symbol}` | {bh_s} | {st_s} | {a.closed_trades} | {a.exposure_pct:.0f}% | `{a.latest_state}` | `{a.latest_signal}` | {_format_price(a.latest_close)} | {band} |"
+                f"| `{a.symbol}` | {bh_s} | {st_s} | {a.closed_trades} | {a.exposure_pct:.0f}% | `{a.latest_state}` | `{a.latest_signal}` | {_format_price(a.latest_close)} | {band} | {trig_s} |"
             )
         lines.append("")
         lines.append("> Strictly offline research output — never places orders or mutates `data/atlas.db`.")
@@ -866,6 +878,17 @@ def run_daily_trend_report(
 
         bh_eq_map[sym] = bh_eq
         strat_eq_map[sym] = strat_eq
+        latest_state = "LONG" if int(last_band["state"]) == 1 else "CASH"
+        latest_close = float(last_band["close"])
+        latest_upper = _finite_float_scalar(last_band["upper_band"])
+        latest_lower = _finite_float_scalar(last_band["lower_band"])
+        dist_pct: float | None = None
+        if math.isfinite(latest_close) and latest_close > 0.0:
+            if latest_state == "CASH" and latest_upper is not None:
+                dist_pct = ((latest_upper - latest_close) / latest_close) * 100.0
+            elif latest_state == "LONG" and latest_lower is not None:
+                dist_pct = ((latest_close - latest_lower) / latest_close) * 100.0
+
         asset_summaries.append(
             AssetDailyTrendSummary(
                 symbol=sym,
@@ -878,12 +901,13 @@ def run_daily_trend_report(
                 buy_and_hold=compute_equity_metrics(bh_eq, annual_days=v_cfg.annual_days),
                 strategy=compute_equity_metrics(strat_eq, annual_days=v_cfg.annual_days),
                 latest_signal=latest_sig.action,
-                latest_state="LONG" if int(last_band["state"]) == 1 else "CASH",
-                latest_close=float(last_band["close"]),
+                latest_state=latest_state,
+                latest_close=latest_close,
                 latest_sma=_finite_float_scalar(last_band["sma"]),
                 latest_atr=_finite_float_scalar(last_band["atr"]),
-                latest_upper_band=_finite_float_scalar(last_band["upper_band"]),
-                latest_lower_band=_finite_float_scalar(last_band["lower_band"]),
+                latest_upper_band=latest_upper,
+                latest_lower_band=latest_lower,
+                latest_distance_to_trigger_pct=dist_pct,
                 latest_reasons=list(latest_sig.reasons),
             )
         )
