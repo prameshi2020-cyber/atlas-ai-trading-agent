@@ -242,6 +242,30 @@ class PaperTradingRunner:
                 reason="strategy returned FLAT",
             )
 
+        if signal.side == "CLOSE":
+            if not self.execution_engine.position_manager.has_position(symbol):
+                return RunnerResult(
+                    action="HOLD",
+                    execution=None,
+                    reason="strategy returned CLOSE with no open position",
+                )
+
+            try:
+                exit_price = float(candle_objects[-1].close)
+            except (AttributeError, TypeError, ValueError):
+                return RunnerResult(
+                    action="REJECT",
+                    execution=None,
+                    reason="invalid latest candle close",
+                )
+
+            return self.close(
+                symbol=symbol,
+                exit_price=exit_price,
+                timestamp=timestamp,
+                exit_reason="strategy exit",
+            )
+
         if signal.side not in {"LONG", "SHORT"}:
             return RunnerResult(
                 action="REJECT",
@@ -599,7 +623,7 @@ class PaperTradingRunner:
                 reason="strategy returned FLAT",
             )
 
-        if signal.side not in {"LONG", "SHORT"}:
+        if signal.side not in {"LONG", "SHORT", "CLOSE"}:
             return self._reject(f"invalid strategy signal: {signal}")
 
         if signal.atr is None:
@@ -616,6 +640,13 @@ class PaperTradingRunner:
         position = self.execution_engine.position_manager.get_position(
             symbol
         )
+
+        if signal.side == "CLOSE" and position is None:
+            return RunnerResult(
+                action="HOLD",
+                execution=None,
+                reason="strategy returned CLOSE with no open position",
+            )
 
         if position is not None and position.side == signal.side:
             return RunnerResult(
@@ -655,6 +686,64 @@ class PaperTradingRunner:
         symbol = intent.symbol
         position_manager = self.execution_engine.position_manager
         existing = position_manager.get_position(symbol)
+
+        if intent.side == "CLOSE":
+            if existing is None:
+                self._finish_intent(
+                    intent.intent_id,
+                    "CANCELLED",
+                    "no open position to close",
+                )
+                return RunnerResult(
+                    action="INTENT_CANCELLED",
+                    execution=None,
+                    reason="no open position to close",
+                )
+
+            exit_price = float(latest.open)
+            if not intent_manager.claim_for_execution(intent.intent_id):
+                return RunnerResult(
+                    action="HOLD",
+                    execution=None,
+                    reason="intent is no longer pending",
+                )
+
+            close_result = self.close(
+                symbol=symbol,
+                exit_price=exit_price,
+                timestamp=latest.timestamp,
+                exit_reason="strategy exit",
+                order_id=f"{intent.intent_id}:close",
+            )
+            close_execution = close_result.execution
+
+            if close_execution is not None and close_execution.result.replayed:
+                return RunnerResult(
+                    action="RECONCILE_REQUIRED",
+                    execution=close_execution,
+                    reason=close_result.reason,
+                )
+
+            if close_execution is None or not close_execution.result.success:
+                reason = f"strategy exit close failed: {close_result.reason}"
+                self._finish_intent(intent.intent_id, "FAILED", reason)
+                return RunnerResult(
+                    action="INTENT_FAILED",
+                    execution=close_execution,
+                    reason=reason,
+                )
+
+            self._finish_intent(
+                intent.intent_id,
+                "EXECUTED",
+                "close intent executed",
+                closed_trade_id=close_execution.trade_id,
+            )
+            return RunnerResult(
+                action="INTENT_EXECUTED",
+                execution=close_execution,
+                reason="close intent executed",
+            )
 
         if existing is not None and existing.side == intent.side:
             self._finish_intent(

@@ -32,6 +32,9 @@ from app.market.gateio import GateIoProvider
 from app.market.collector import MarketCollector
 from app.market.warmup import MarketWarmup
 from app.risk.models import RiskConfig
+import os
+from app.strategy.daily_trend_atr import DailyTrendAtrStrategy
+from app.strategy.vol_target import VolTargetOverlay
 from app.strategy.engine import StrategyEngine
 from app.strategy.stop_policy import StopPolicy
 from app.trading.bootstrap import create_paper_trading_engine
@@ -195,15 +198,47 @@ async def main() -> None:
         settings, "strategy_minimum_atr", DEFAULT_STRATEGY_MINIMUM_ATR
     )
 
-    strategies = {
-        symbol: StrategyEngine(
-            fast_period=fast_period,
-            slow_period=slow_period,
-            atr_period=atr_period,
-            minimum_atr=minimum_atr,
+    strategy_name = str(
+        getattr(settings, "strategy_name", os.getenv("STRATEGY_NAME", "sma_crossover"))
+    ).strip().lower()
+
+    if strategy_name == "daily_trend_atr":
+        sma_window = int(os.getenv("DAILY_TREND_SMA_WINDOW", "50"))
+        daily_atr_period = int(os.getenv("DAILY_TREND_ATR_PERIOD", "14"))
+        hysteresis_k = float(os.getenv("DAILY_TREND_HYSTERESIS_K", "0.5"))
+        strategies = {
+            symbol: DailyTrendAtrStrategy(
+                sma_window=sma_window,
+                atr_period=daily_atr_period,
+                hysteresis_atr_k=hysteresis_k,
+            )
+            for symbol in settings.symbols
+        }
+    else:
+        strategies = {
+            symbol: StrategyEngine(
+                fast_period=fast_period,
+                slow_period=slow_period,
+                atr_period=atr_period,
+                minimum_atr=minimum_atr,
+            )
+            for symbol in settings.symbols
+        }
+
+    vol_target_enabled = str(
+        getattr(settings, "vol_target_enabled", os.getenv("VOL_TARGET_ENABLED", "false"))
+    ).strip().lower() in {"1", "true", "yes", "on"}
+    vol_target_overlay = (
+        VolTargetOverlay(
+            target_ann_vol=float(os.getenv("VOL_TARGET_ANN_VOL", "0.20")),
+            lookback_days=int(os.getenv("VOL_TARGET_LOOKBACK_DAYS", "30")),
+            deadband=float(os.getenv("VOL_TARGET_DEADBAND", "0.05")),
+            max_weight=1.0,
         )
-        for symbol in settings.symbols
-    }
+        if vol_target_enabled
+        else None
+    )
+    _ = vol_target_overlay
 
     orchestrator = TradingOrchestrator(
         collector=collector,

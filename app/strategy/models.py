@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Literal
 
 
-SignalSide = Literal["LONG", "SHORT", "FLAT"]
+SignalSide = Literal["LONG", "SHORT", "FLAT", "CLOSE"]
 
 
 @dataclass(slots=True)

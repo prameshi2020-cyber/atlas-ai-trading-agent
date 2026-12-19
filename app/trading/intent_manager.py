@@ -128,8 +128,8 @@ def create_intent(
 
     status = "PENDING"
 
-    if side not in {"LONG", "SHORT"}:
-        raise ValueError("side must be LONG or SHORT")
+    if side not in {"LONG", "SHORT", "CLOSE"}:
+        raise ValueError("side must be LONG, SHORT, or CLOSE")
 
     # All persisted timestamps are normalised to timezone-aware UTC so the
     # (symbol, source_candle_timestamp) uniqueness is unambiguous.
