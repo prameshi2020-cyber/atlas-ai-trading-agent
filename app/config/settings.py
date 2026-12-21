@@ -44,6 +44,8 @@ DEFAULT_STRATEGY_SLOW_PERIOD = 5
 DEFAULT_STRATEGY_ATR_PERIOD = 3
 DEFAULT_STRATEGY_MINIMUM_ATR = 0.0
 DEFAULT_STOP_ATR_MULTIPLIER = 1.5
+DEFAULT_REVERSAL_COOLDOWN_SECONDS = 0.0
+DEFAULT_REVERSAL_MIN_MOVE_BPS = 0.0
 
 _SYMBOL_PATTERN = re.compile(r"^[A-Z0-9]+$")
 _INTEGER_PATTERN = re.compile(r"^[+-]?\d+$")
@@ -298,6 +300,20 @@ def parse_stop_atr_multiplier(value: Any) -> float:
     return number
 
 
+def parse_reversal_cooldown_seconds(value: Any) -> float:
+    number = _parse_finite_float("reversal_cooldown_seconds", value)
+    if number < 0.0:
+        raise ValueError(f"reversal_cooldown_seconds must be >= 0, got {value!r}")
+    return number
+
+
+def parse_reversal_min_move_bps(value: Any) -> float:
+    number = _parse_finite_float("reversal_min_move_bps", value)
+    if number < 0.0:
+        raise ValueError(f"reversal_min_move_bps must be >= 0, got {value!r}")
+    return number
+
+
 def _validate_strategy_periods(fast_period: int, slow_period: int) -> None:
     if fast_period >= slow_period:
         raise ValueError(
@@ -378,6 +394,12 @@ except ImportError:
             self.stop_atr_multiplier = parse_stop_atr_multiplier(
                 os.getenv("STOP_ATR_MULTIPLIER", DEFAULT_STOP_ATR_MULTIPLIER)
             )
+            self.reversal_cooldown_seconds = parse_reversal_cooldown_seconds(
+                os.getenv("REVERSAL_COOLDOWN_SECONDS", DEFAULT_REVERSAL_COOLDOWN_SECONDS)
+            )
+            self.reversal_min_move_bps = parse_reversal_min_move_bps(
+                os.getenv("REVERSAL_MIN_MOVE_BPS", DEFAULT_REVERSAL_MIN_MOVE_BPS)
+            )
 
 else:
     SETTINGS_BACKEND = "pydantic-settings"
@@ -407,6 +429,8 @@ else:
         strategy_atr_period: int = DEFAULT_STRATEGY_ATR_PERIOD
         strategy_minimum_atr: float = DEFAULT_STRATEGY_MINIMUM_ATR
         stop_atr_multiplier: float = DEFAULT_STOP_ATR_MULTIPLIER
+        reversal_cooldown_seconds: float = DEFAULT_REVERSAL_COOLDOWN_SECONDS
+        reversal_min_move_bps: float = DEFAULT_REVERSAL_MIN_MOVE_BPS
 
         model_config = SettingsConfigDict(
             env_file=".env",
@@ -528,6 +552,16 @@ else:
         @classmethod
         def _validate_stop_atr_multiplier(cls, value: Any) -> float:
             return parse_stop_atr_multiplier(value)
+
+        @field_validator("reversal_cooldown_seconds", mode="before")
+        @classmethod
+        def _validate_reversal_cooldown_seconds(cls, value: Any) -> float:
+            return parse_reversal_cooldown_seconds(value)
+
+        @field_validator("reversal_min_move_bps", mode="before")
+        @classmethod
+        def _validate_reversal_min_move_bps(cls, value: Any) -> float:
+            return parse_reversal_min_move_bps(value)
 
         @model_validator(mode="after")
         def _validate_strategy_period_order(self) -> "Settings":

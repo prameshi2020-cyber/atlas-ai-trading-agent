@@ -37,10 +37,86 @@ class PaperTradingRunner:
         execution_engine: ExecutionEngine,
         stop_policy: StopPolicy,
         defer_execution: bool = False,
+        reversal_cooldown_seconds: float = 0.0,
+        reversal_min_move_bps: float = 0.0,
     ) -> None:
+        if (
+            not isinstance(reversal_cooldown_seconds, (int, float))
+            or isinstance(reversal_cooldown_seconds, bool)
+            or not math.isfinite(reversal_cooldown_seconds)
+            or reversal_cooldown_seconds < 0.0
+        ):
+            raise ValueError("reversal_cooldown_seconds must be a finite non-negative number")
+        if (
+            not isinstance(reversal_min_move_bps, (int, float))
+            or isinstance(reversal_min_move_bps, bool)
+            or not math.isfinite(reversal_min_move_bps)
+            or reversal_min_move_bps < 0.0
+        ):
+            raise ValueError("reversal_min_move_bps must be a finite non-negative number")
+
         self.execution_engine = execution_engine
         self.stop_policy = stop_policy
         self.defer_execution = defer_execution
+        self.reversal_cooldown_seconds = float(reversal_cooldown_seconds)
+        self.reversal_min_move_bps = float(reversal_min_move_bps)
+
+    def _check_reversal_gate(
+        self,
+        *,
+        position,
+        entry_price: float,
+        timestamp,
+    ) -> RunnerResult | None:
+        if self.reversal_cooldown_seconds == 0.0 and self.reversal_min_move_bps == 0.0:
+            return None
+
+        if self.reversal_cooldown_seconds > 0.0:
+            entry_time = getattr(position, "entry_time", None)
+            if not isinstance(entry_time, datetime) or not isinstance(timestamp, datetime):
+                return RunnerResult(
+                    action="HOLD",
+                    execution=None,
+                    reason="reversal blocked: invalid timestamp",
+                )
+            try:
+                elapsed_seconds = (timestamp - entry_time).total_seconds()
+            except TypeError:
+                return RunnerResult(
+                    action="HOLD",
+                    execution=None,
+                    reason="reversal blocked: timezone mismatch",
+                )
+            if elapsed_seconds < self.reversal_cooldown_seconds:
+                return RunnerResult(
+                    action="HOLD",
+                    execution=None,
+                    reason="reversal blocked by cooldown",
+                )
+
+        if self.reversal_min_move_bps > 0.0:
+            pos_entry = getattr(position, "entry_price", None)
+            if (
+                not isinstance(pos_entry, (int, float))
+                or not math.isfinite(pos_entry)
+                or pos_entry <= 0.0
+                or not math.isfinite(entry_price)
+                or entry_price <= 0.0
+            ):
+                return RunnerResult(
+                    action="HOLD",
+                    execution=None,
+                    reason="reversal blocked: invalid price",
+                )
+            move_bps = abs(entry_price - float(pos_entry)) / float(pos_entry) * 10_000.0
+            if move_bps < self.reversal_min_move_bps:
+                return RunnerResult(
+                    action="HOLD",
+                    execution=None,
+                    reason="reversal blocked by min move",
+                )
+
+        return None
 
     def open(
         self,
@@ -309,6 +385,15 @@ class PaperTradingRunner:
                     execution=None,
                     reason="existing position matches signal",
                 )
+
+            if position is not None:
+                gate_block = self._check_reversal_gate(
+                    position=position,
+                    entry_price=entry_price,
+                    timestamp=timestamp,
+                )
+                if gate_block is not None:
+                    return gate_block
 
             close_result = self.close(
                 symbol=symbol,
