@@ -176,6 +176,8 @@ async def main() -> None:
         defer_execution=settings.defer_execution,
         reversal_cooldown_seconds=getattr(settings, "reversal_cooldown_seconds", 0.0),
         reversal_min_move_bps=getattr(settings, "reversal_min_move_bps", 0.0),
+        breakeven_trigger_r=getattr(settings, "breakeven_trigger_r", 0.0),
+        breakeven_buffer_bps=getattr(settings, "breakeven_buffer_bps", 0.0),
     )
 
     coordinator = TradingCoordinator(

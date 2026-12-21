@@ -39,6 +39,8 @@ class PaperTradingRunner:
         defer_execution: bool = False,
         reversal_cooldown_seconds: float = 0.0,
         reversal_min_move_bps: float = 0.0,
+        breakeven_trigger_r: float = 0.0,
+        breakeven_buffer_bps: float = 0.0,
     ) -> None:
         if (
             not isinstance(reversal_cooldown_seconds, (int, float))
@@ -58,8 +60,88 @@ class PaperTradingRunner:
         self.execution_engine = execution_engine
         self.stop_policy = stop_policy
         self.defer_execution = defer_execution
+        if (
+            not isinstance(breakeven_trigger_r, (int, float))
+            or isinstance(breakeven_trigger_r, bool)
+            or not math.isfinite(breakeven_trigger_r)
+            or breakeven_trigger_r < 0.0
+        ):
+            raise ValueError("breakeven_trigger_r must be a finite non-negative number")
+        if (
+            not isinstance(breakeven_buffer_bps, (int, float))
+            or isinstance(breakeven_buffer_bps, bool)
+            or not math.isfinite(breakeven_buffer_bps)
+            or breakeven_buffer_bps < 0.0
+        ):
+            raise ValueError("breakeven_buffer_bps must be a finite non-negative number")
+
         self.reversal_cooldown_seconds = float(reversal_cooldown_seconds)
         self.reversal_min_move_bps = float(reversal_min_move_bps)
+        self.breakeven_trigger_r = float(breakeven_trigger_r)
+        self.breakeven_buffer_bps = float(breakeven_buffer_bps)
+
+    def _maybe_apply_breakeven_stop(
+        self,
+        *,
+        position,
+        latest_close: float,
+    ) -> bool:
+        if self.breakeven_trigger_r == 0.0:
+            return False
+
+        entry_price = getattr(position, "entry_price", None)
+        stop_price = getattr(position, "stop_price", None)
+        side = getattr(position, "side", None)
+
+        if (
+            side not in {"LONG", "SHORT"}
+            or not isinstance(entry_price, (int, float))
+            or not isinstance(stop_price, (int, float))
+            or not isinstance(latest_close, (int, float))
+            or not math.isfinite(entry_price)
+            or not math.isfinite(stop_price)
+            or not math.isfinite(latest_close)
+            or entry_price <= 0.0
+            or stop_price <= 0.0
+            or latest_close <= 0.0
+        ):
+            return False
+
+        entry = float(entry_price)
+        stop = float(stop_price)
+        close = float(latest_close)
+
+        # Already at or beyond breakeven -> never recompute risk or widen stop.
+        if side == "LONG" and stop >= entry:
+            return False
+        if side == "SHORT" and stop <= entry:
+            return False
+
+        initial_risk = abs(entry - stop)
+        if initial_risk <= 0.0:
+            return False
+
+        if side == "LONG":
+            trigger_price = entry + (self.breakeven_trigger_r * initial_risk)
+            if close < trigger_price:
+                return False
+            target_stop = entry * (1.0 + self.breakeven_buffer_bps / 10_000.0)
+            if target_stop <= stop or target_stop >= close:
+                return False
+        else:
+            trigger_price = entry - (self.breakeven_trigger_r * initial_risk)
+            if close > trigger_price:
+                return False
+            target_stop = entry * (1.0 - self.breakeven_buffer_bps / 10_000.0)
+            if target_stop >= stop or target_stop <= close:
+                return False
+
+        pm = self.execution_engine.position_manager
+        if hasattr(pm, "update_stop_price"):
+            pm.update_stop_price(position.symbol, target_stop)
+        else:
+            position.stop_price = target_stop
+        return True
 
     def _check_reversal_gate(
         self,
@@ -305,6 +387,16 @@ class PaperTradingRunner:
                 )
 
                 return close_result
+
+            try:
+                latest_close = float(latest_candle.close)
+            except (AttributeError, TypeError, ValueError):
+                latest_close = 0.0
+            if latest_close > 0.0:
+                self._maybe_apply_breakeven_stop(
+                    position=existing_position,
+                    latest_close=latest_close,
+                )
 
         signal = strategy.generate_signal(
             symbol=symbol,
@@ -622,6 +714,16 @@ class PaperTradingRunner:
                     return stop_result
 
                 stopped_on_latest = breach.timestamp == latest.timestamp
+            else:
+                try:
+                    latest_close = float(latest.close)
+                except (AttributeError, TypeError, ValueError):
+                    latest_close = 0.0
+                if latest_close > 0.0:
+                    self._maybe_apply_breakeven_stop(
+                        position=existing,
+                        latest_close=latest_close,
+                    )
 
         # --- 2. Pending intents: execute the eligible one, expire stale ---
         primary: RunnerResult | None = None

@@ -293,6 +293,32 @@ class PositionManager:
 
         self._positions[position.symbol] = position
 
+    def update_stop_price(
+        self,
+        symbol: str,
+        stop_price: float,
+    ) -> Position:
+        if (
+            not isinstance(stop_price, (int, float))
+            or isinstance(stop_price, bool)
+            or not math.isfinite(stop_price)
+            or stop_price <= 0.0
+        ):
+            raise ValueError("stop_price must be a finite positive number")
+
+        position = self._positions.get(symbol)
+        if position is None:
+            raise ValueError(f"no open position for {symbol}")
+
+        previous_stop = position.stop_price
+        position.stop_price = float(stop_price)
+        try:
+            save_position(position)
+        except Exception:
+            position.stop_price = previous_stop
+            raise
+        return position
+
     def all_positions(self) -> list[Position]:
         return list(self._positions.values())
 

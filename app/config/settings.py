@@ -46,6 +46,8 @@ DEFAULT_STRATEGY_MINIMUM_ATR = 0.0
 DEFAULT_STOP_ATR_MULTIPLIER = 1.5
 DEFAULT_REVERSAL_COOLDOWN_SECONDS = 0.0
 DEFAULT_REVERSAL_MIN_MOVE_BPS = 0.0
+DEFAULT_BREAKEVEN_TRIGGER_R = 0.0
+DEFAULT_BREAKEVEN_BUFFER_BPS = 0.0
 
 _SYMBOL_PATTERN = re.compile(r"^[A-Z0-9]+$")
 _INTEGER_PATTERN = re.compile(r"^[+-]?\d+$")
@@ -314,6 +316,20 @@ def parse_reversal_min_move_bps(value: Any) -> float:
     return number
 
 
+def parse_breakeven_trigger_r(value: Any) -> float:
+    number = _parse_finite_float("breakeven_trigger_r", value)
+    if number < 0.0:
+        raise ValueError(f"breakeven_trigger_r must be >= 0, got {value!r}")
+    return number
+
+
+def parse_breakeven_buffer_bps(value: Any) -> float:
+    number = _parse_finite_float("breakeven_buffer_bps", value)
+    if number < 0.0:
+        raise ValueError(f"breakeven_buffer_bps must be >= 0, got {value!r}")
+    return number
+
+
 def _validate_strategy_periods(fast_period: int, slow_period: int) -> None:
     if fast_period >= slow_period:
         raise ValueError(
@@ -400,6 +416,12 @@ except ImportError:
             self.reversal_min_move_bps = parse_reversal_min_move_bps(
                 os.getenv("REVERSAL_MIN_MOVE_BPS", DEFAULT_REVERSAL_MIN_MOVE_BPS)
             )
+            self.breakeven_trigger_r = parse_breakeven_trigger_r(
+                os.getenv("BREAKEVEN_TRIGGER_R", DEFAULT_BREAKEVEN_TRIGGER_R)
+            )
+            self.breakeven_buffer_bps = parse_breakeven_buffer_bps(
+                os.getenv("BREAKEVEN_BUFFER_BPS", DEFAULT_BREAKEVEN_BUFFER_BPS)
+            )
 
 else:
     SETTINGS_BACKEND = "pydantic-settings"
@@ -431,6 +453,8 @@ else:
         stop_atr_multiplier: float = DEFAULT_STOP_ATR_MULTIPLIER
         reversal_cooldown_seconds: float = DEFAULT_REVERSAL_COOLDOWN_SECONDS
         reversal_min_move_bps: float = DEFAULT_REVERSAL_MIN_MOVE_BPS
+        breakeven_trigger_r: float = DEFAULT_BREAKEVEN_TRIGGER_R
+        breakeven_buffer_bps: float = DEFAULT_BREAKEVEN_BUFFER_BPS
 
         model_config = SettingsConfigDict(
             env_file=".env",
@@ -562,6 +586,16 @@ else:
         @classmethod
         def _validate_reversal_min_move_bps(cls, value: Any) -> float:
             return parse_reversal_min_move_bps(value)
+
+        @field_validator("breakeven_trigger_r", mode="before")
+        @classmethod
+        def _validate_breakeven_trigger_r(cls, value: Any) -> float:
+            return parse_breakeven_trigger_r(value)
+
+        @field_validator("breakeven_buffer_bps", mode="before")
+        @classmethod
+        def _validate_breakeven_buffer_bps(cls, value: Any) -> float:
+            return parse_breakeven_buffer_bps(value)
 
         @model_validator(mode="after")
         def _validate_strategy_period_order(self) -> "Settings":
