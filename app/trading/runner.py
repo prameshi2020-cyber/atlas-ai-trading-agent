@@ -860,6 +860,24 @@ class PaperTradingRunner:
                 reason=f"stop could not be calculated: {exc}",
             )
 
+        if existing is not None and existing.side != intent.side:
+            gate_block = self._check_reversal_gate(
+                position=existing,
+                entry_price=entry_price,
+                timestamp=latest.timestamp,
+            )
+            if gate_block is not None:
+                self._finish_intent(
+                    intent.intent_id,
+                    "CANCELLED",
+                    gate_block.reason,
+                )
+                return RunnerResult(
+                    action="INTENT_CANCELLED",
+                    execution=None,
+                    reason=gate_block.reason,
+                )
+
         # Exactly one caller can win this claim; after it, a crash leaves
         # the intent EXECUTING (never silently PENDING again).
         if not intent_manager.claim_for_execution(intent.intent_id):

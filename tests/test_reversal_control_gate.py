@@ -293,3 +293,36 @@ def test_settings_parsers_for_reversal_gate() -> None:
         parse_reversal_cooldown_seconds("-1")
     with pytest.raises(ValueError):
         parse_reversal_min_move_bps("-0.1")
+
+
+def test_deferred_execute_intent_blocks_reversal_and_cancels_intent() -> None:
+    t0 = datetime(2026, 12, 21, 10, 0, tzinfo=timezone.utc)
+    t1 = t0 + timedelta(seconds=600)
+    runner, closes, opens = _make_runner(
+        position=_base_position(t0, entry_price=100.0, stop_price=95.0),
+        reversal_cooldown_seconds=1800.0,
+        reversal_min_move_bps=35.0,
+    )
+
+    finished: list[tuple[str, str, str]] = []
+    runner._finish_intent = lambda intent_id, status, reason: finished.append((intent_id, status, reason))  # type: ignore[method-assign]
+
+    intent = SimpleNamespace(
+        intent_id="intent-rev-1",
+        symbol="BTCUSDT",
+        side="SHORT",
+        atr=2.0,
+    )
+    latest = _make_candle(ts=t1, open_=100.10, high=100.20, low=99.90, close=100.10)
+
+    res = runner._execute_intent(
+        intent=intent,
+        latest=latest,
+    )
+
+    assert res.action == "INTENT_CANCELLED"
+    assert res.execution is None
+    assert "cooldown" in res.reason
+    assert closes == []
+    assert opens == []
+    assert finished == [("intent-rev-1", "CANCELLED", res.reason)]
