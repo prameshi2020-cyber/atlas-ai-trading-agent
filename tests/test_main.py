@@ -61,6 +61,10 @@ async def test_main_wires_paper_trading_pipeline(monkeypatch):
             execution_engine,
             stop_policy,
             defer_execution,
+            reversal_cooldown_seconds=0.0,
+            reversal_min_move_bps=0.0,
+            breakeven_trigger_r=0.0,
+            breakeven_buffer_bps=0.0,
         ):
             created["runner_engine"] = execution_engine
             created["runner_stop_policy"] = stop_policy
@@ -308,6 +312,10 @@ async def test_main_initializes_all_databases(monkeypatch):
             execution_engine,
             stop_policy,
             defer_execution,
+            reversal_cooldown_seconds=0.0,
+            reversal_min_move_bps=0.0,
+            breakeven_trigger_r=0.0,
+            breakeven_buffer_bps=0.0,
         ):
             pass
 
