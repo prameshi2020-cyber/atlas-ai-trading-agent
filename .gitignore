@@ -55,3 +55,6 @@ reports/
 # Per-project Python temporary files
 /temp/
 /tmp/
+
+# Local scheduler task exports / backups
+/task_backups/
