@@ -1,8 +1,8 @@
 {
   "version": 1,
   "reviewed_at": "2026-12-26",
-  "review_method": "Manual review of publisher pages opened during this step; assessments are claim-specific and limited to inspected page content.",
-  "scope_note": "supports means the inspected source directly supports the narrow claim as written. partial_support means only part of the claim or only a publisher-specific instance is supported. not_reviewed means no substantive assessment has been made. This ledger does not certify the full knowledge entry or any future model-generated claim. Step 28 adds narrow on-chain data-integrity reviews; provider-specific semantics are not generalized across chains or vendors. Step 29 adds cross-chain protocol and metric comparability reviews; the reviewed rules remain scoped to the named networks and providers.",
+  "review_method": "Manual review of publisher pages opened during this step; assessments are claim-specific and limited to inspected page content; Step 31 also reviewed the four previously unreviewed claims using inspected FINRA, peer-reviewed academic, FTC, SEC, and Binance primary documentation.",
+  "scope_note": "supports means the inspected source directly supports the narrow claim as written. partial_support means only part of the claim or only a publisher-specific instance is supported. not_reviewed means no substantive assessment has been made. This ledger does not certify the full knowledge entry or any future model-generated claim. Step 28 adds narrow on-chain data-integrity reviews; provider-specific semantics are not generalized across chains or vendors. Step 29 adds cross-chain protocol and metric comparability reviews; the reviewed rules remain scoped to the named networks and providers The previously unreviewed stop-gap, bot-prevalence, paid-promotion, and OHLC-integrity claims now have scoped assessments; partial-support outcomes preserve jurisdictional, temporal, venue, and methodology limitations.",
   "reviews": [
     {
       "id": "risk_position_size_inputs",
@@ -36,8 +36,15 @@
       "id": "risk_stop_gap_loss",
       "entry_id": "risk_position_sizing",
       "claim": "A stop may not cap realized loss during gaps or illiquid conditions.",
-      "status": "not_reviewed",
-      "assessments": []
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "finra_stop_orders",
+          "outcome": "partial_support",
+          "basis": "FINRA explains that a stop order becomes a market order once triggered and may execute materially away from the stop price in volatile conditions.",
+          "limitations": "The inspected FINRA guidance concerns securities and does not establish crypto-exchange-specific trigger, mark-price, index-price, liquidation, or stop-market behavior. The broad risk is supported, but ATLAS must use venue-specific contracts."
+        }
+      ]
     },
     {
       "id": "funding_periodic_transfer",
@@ -113,15 +120,35 @@
       "id": "social_bot_prevalence",
       "entry_id": "social_signal_hygiene",
       "claim": "Bots are a material source of distortion in crypto social sentiment.",
-      "status": "not_reviewed",
-      "assessments": []
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "crypto_social_bot_study",
+          "outcome": "partial_support",
+          "basis": "Kraaijeveld and De Smedt's peer-reviewed study examined Twitter data for nine major cryptocurrencies and estimated that 1–14% of collected tweets were posted by bot accounts; the authors note that bots could steer sentiment or spread false information.",
+          "limitations": "The estimate is heuristic, dataset- and period-specific (2017–2018), limited to selected Twitter queries, and does not quantify the causal effect on prices or establish current prevalence across platforms."
+        }
+      ]
     },
     {
       "id": "social_paid_promotion",
       "entry_id": "social_signal_hygiene",
       "claim": "Paid promotions should be identified and separated from independent factual reporting.",
-      "status": "not_reviewed",
-      "assessments": []
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "ftc_endorsement_guides",
+          "outcome": "supports",
+          "basis": "FTC guidance says unexpected material connections, including payment or things of value, should be clearly and conspicuously disclosed when they could affect how consumers evaluate an endorsement.",
+          "limitations": "This is U.S. advertising guidance for endorsements and does not create a universal legal rule for every jurisdiction or every type of market commentary."
+        },
+        {
+          "source_id": "sec_crypto_asset_touting",
+          "outcome": "supports",
+          "basis": "The SEC's crypto-asset-security touting case states that promoters of securities must disclose the nature, source, and amount of compensation received for promotion.",
+          "limitations": "The cited SEC anti-touting requirement is specific to securities; not every crypto asset is necessarily a security. ATLAS should label paid promotion as a provenance/conflict signal, not make a legal classification."
+        }
+      ]
     },
     {
       "id": "backtest_multiple_trials",
@@ -267,8 +294,15 @@
       "id": "market_ohlc_integrity_controls",
       "entry_id": "market_data_integrity",
       "claim": "ATLAS should validate candle closure, chronological ordering, duplicates, OHLC geometry, data gaps, and freshness before using market data.",
-      "status": "not_reviewed",
-      "assessments": []
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "binance_kline_candlesticks",
+          "outcome": "partial_support",
+          "basis": "Binance documents kline identity by open time and publishes open time, OHLC values, volume, and close time; the WebSocket kline payload also exposes an explicit closed-bar flag.",
+          "limitations": "The API schema supports candle closure and field-level validation, but it does not prescribe ATLAS-specific duplicate detection, gap policy, OHLC geometry checks, chronological reconciliation, or freshness thresholds. Those remain internal data-quality controls."
+        }
+      ]
     },
     {
       "id": "macro_alfred_asof_vintage",

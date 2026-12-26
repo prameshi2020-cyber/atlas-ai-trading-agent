@@ -4,7 +4,7 @@ from scripts.audit_knowledge_coverage import audit_coverage
 def test_knowledge_coverage_audit_is_read_only_and_tracks_expanded_domains():
     report = audit_coverage()
     assert report["read_only"] is True
-    assert report["entry_count"] == 30
+    assert report["entry_count"] == 31
     assert report["target_count"] == 16
     targets = {item["id"]: item for item in report["targets"]}
     assert targets["crypto_derivatives"]["status"] == "covered"

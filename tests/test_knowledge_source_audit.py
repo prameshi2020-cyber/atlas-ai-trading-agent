@@ -5,8 +5,8 @@ from scripts.audit_knowledge_sources import audit_sources
 
 def test_source_audit_distinguishes_current_and_unknown_verification():
     report = audit_sources(as_of=date(2026, 12, 26), stale_after_days=180)
-    assert report["source_count"] == 61
-    assert report["status_counts"]["current"] == 54
+    assert report["source_count"] == 66
+    assert report["status_counts"]["current"] == 59
     assert report["status_counts"]["unknown"] == 7
     assert report["status_counts"]["stale"] == 0
     assert report["advisory_only"] is True
@@ -25,12 +25,12 @@ def test_source_audit_discloses_verification_scope_and_independence_limitations(
 def test_source_audit_reports_descriptive_publisher_and_domain_concentration():
     report = audit_sources(as_of=date(2026, 12, 26))
     metrics = report["diversity_metrics"]
-    assert metrics["publisher"]["category_count"] == 39
-    assert metrics["domain"]["category_count"] == 36
-    assert metrics["publisher"]["hhi"] == 0.040043
-    assert metrics["domain"]["hhi"] == 0.041118
-    assert metrics["publisher"]["top_3_share"] == 0.245902
-    assert metrics["domain"]["top_3_share"] == 0.229508
+    assert metrics["publisher"]["category_count"] == 43
+    assert metrics["domain"]["category_count"] == 39
+    assert metrics["publisher"]["hhi"] == 0.035813
+    assert metrics["domain"]["hhi"] == 0.038108
+    assert metrics["publisher"]["top_3_share"] == 0.227273
+    assert metrics["domain"]["top_3_share"] == 0.212121
     assert "not verified independent" in metrics["interpretation"]
 
 
@@ -64,16 +64,16 @@ def test_source_audit_rolls_up_explicit_publisher_organization_families():
     report = audit_sources(as_of=date(2026, 12, 26))
     metrics = report["diversity_metrics"]["publisher_identity"]
 
-    assert metrics["category_count"] == 34
-    assert metrics["hhi"] == 0.050255
-    assert metrics["top_3_share"] == 0.278689
-    assert metrics["largest_share"] == 0.098361
+    assert metrics["category_count"] == 38
+    assert metrics["hhi"] == 0.044536
+    assert metrics["top_3_share"] == 0.257576
+    assert metrics["largest_share"] == 0.090909
     assert metrics["mapped_source_count"] == 15
-    assert metrics["unmapped_source_count"] == 46
+    assert metrics["unmapped_source_count"] == 51
     assert metrics["mapped_publisher_label_count"] == 8
-    assert metrics["unmapped_publisher_label_count"] == 31
+    assert metrics["unmapped_publisher_label_count"] == 35
 
-    assert report["publisher_identity_counts"]["Binance"] == 6
+    assert report["publisher_identity_counts"]["Binance"] == 7
     assert report["publisher_identity_counts"]["Commodity Futures Trading Commission"] == 4
     assert report["publisher_identity_counts"]["Glassnode"] == 5
 
@@ -81,7 +81,7 @@ def test_source_audit_rolls_up_explicit_publisher_organization_families():
 def test_source_audit_keeps_raw_publisher_labels_and_unmapped_labels_distinct():
     report = audit_sources(as_of=date(2026, 12, 26))
 
-    assert report["diversity_metrics"]["publisher"]["category_count"] == 39
+    assert report["diversity_metrics"]["publisher"]["category_count"] == 43
     assert report["publisher_counts"]["CFTC"] == 3
     assert report["publisher_counts"]["U.S. Commodity Futures Trading Commission"] == 1
 

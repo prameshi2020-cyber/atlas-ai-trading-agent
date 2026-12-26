@@ -1,5 +1,6 @@
 from app.knowledge.advisor import CitationAudit, ClaimCitation, KnowledgeSourceReference, ResearchAdvice, ResearchAdvisor, ResearchContractAudit, ResearchSection
 from app.knowledge.evaluation import RetrievalBenchmarkReport, run_retrieval_benchmark
+from app.knowledge.advisor_evaluation import AdvisorEvaluationReport, run_advisor_contract_benchmark
 from app.knowledge.onchain_contract import (
     FinalityStatus,
     FreshnessStatus,
@@ -29,6 +30,8 @@ __all__ = [
     "ResearchSection",
     "RetrievalBenchmarkReport",
     "run_retrieval_benchmark",
+    "AdvisorEvaluationReport",
+    "run_advisor_contract_benchmark",
     "KnowledgeValidationReport",
     "load_knowledge",
     "load_sources",

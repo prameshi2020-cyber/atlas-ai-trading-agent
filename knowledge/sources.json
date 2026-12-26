@@ -642,6 +642,61 @@
       "verification_status": "reachable",
       "verification_method": "direct_page_open",
       "verification_scope": "URL reachability and page identity reviewed; inspected circulating-supply inputs, token-team verification, locked-address deductions, and market-cap calculation. Provider-specific methodology."
+    },
+    {
+      "id": "finra_stop_orders",
+      "title": "Understanding Order Types Can Save Time and Money",
+      "publisher": "FINRA",
+      "type": "investor_education",
+      "url": "https://syndication.finra.org/content/understanding-order-types-can-save-time-and-money",
+      "last_verified_at": "2026-12-26",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; claim-level support is recorded separately in the claim-support review ledger; not source-independence certification"
+    },
+    {
+      "id": "crypto_social_bot_study",
+      "title": "The predictive power of public Twitter sentiment for forecasting cryptocurrency prices",
+      "publisher": "University of Edinburgh / Journal of International Financial Markets, Institutions and Money",
+      "type": "peer_reviewed_research",
+      "url": "https://www.research.ed.ac.uk/files/138685006/INTFIN_2018_414_R2.pdf",
+      "last_verified_at": "2026-12-26",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; claim-level support is recorded separately in the claim-support review ledger; not source-independence certification"
+    },
+    {
+      "id": "ftc_endorsement_guides",
+      "title": "FTC's Endorsement Guides: What People Are Asking",
+      "publisher": "Federal Trade Commission",
+      "type": "regulator_guidance",
+      "url": "https://www.ftc.gov/business-guidance/resources/ftcs-endorsement-guides-what-people-are-asking",
+      "last_verified_at": "2026-12-26",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; claim-level support is recorded separately in the claim-support review ledger; not source-independence certification"
+    },
+    {
+      "id": "sec_crypto_asset_touting",
+      "title": "SEC Charges Kim Kardashian for Unlawfully Touting Crypto Security",
+      "publisher": "U.S. Securities and Exchange Commission",
+      "type": "regulator_enforcement",
+      "url": "https://www.sec.gov/newsroom/press-releases/2022-183",
+      "last_verified_at": "2026-12-26",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; claim-level support is recorded separately in the claim-support review ledger; not source-independence certification"
+    },
+    {
+      "id": "binance_kline_candlesticks",
+      "title": "Binance Spot API — Kline/Candlestick Data",
+      "publisher": "Binance",
+      "type": "exchange_api_documentation",
+      "url": "https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md",
+      "last_verified_at": "2026-12-26",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; claim-level support is recorded separately in the claim-support review ledger; not source-independence certification"
     }
   ],
   "book_notes": [

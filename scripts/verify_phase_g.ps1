@@ -52,6 +52,10 @@ Write-Host 'Auditing claim-to-source support ledger...'
 & $Python scripts\audit_claim_support.py --json
 if ($LASTEXITCODE -ne 0) { throw 'Claim-support review ledger validation failed.' }
 
+Write-Host 'Building integrated offline Phase G health report...'
+& $Python scripts\build_phase_g_health_report.py --as-of $AsOf
+if ($LASTEXITCODE -ne 0) { throw 'Integrated Phase G health report failed.' }
+
 Write-Host 'Compiling Python modules...'
 & $Python -m compileall -q app tests scripts
 if ($LASTEXITCODE -ne 0) { throw 'Python compileall failed.' }

@@ -20,7 +20,8 @@
       "sources": [
         "cme_position_size",
         "cfa_portfolio",
-        "cftc_crypto_risk"
+        "cftc_crypto_risk",
+        "finra_stop_orders"
       ]
     },
     {
@@ -173,7 +174,10 @@
       ],
       "sources": [
         "cftc_crypto_risk",
-        "cftc_pump_dump"
+        "cftc_pump_dump",
+        "crypto_social_bot_study",
+        "ftc_endorsement_guides",
+        "sec_crypto_asset_touting"
       ]
     },
     {
@@ -196,7 +200,8 @@
       "sources": [
         "binance_market_streams",
         "binance_api_limits",
-        "binance_spot_streams"
+        "binance_spot_streams",
+        "binance_kline_candlesticks"
       ]
     },
     {
