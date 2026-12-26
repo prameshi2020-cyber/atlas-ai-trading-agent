@@ -315,3 +315,15 @@ Added immutable ProviderDefinition, RawObservation, and NormalizedMetric contrac
 ## Workspace consolidation and safe cleanup (2026-12-26)
 
 Created ATLAS-Research.code-workspace with ATLAS Core, ATLAS Lab, ATLAS Intelligence Lab, and Atomic Risk-State Engine as separate roots. Added scoped Explorer/search exclusions and recommendations for extensions already installed. Removed generated Python bytecode and pytest cache/scratch folders only; preserved databases, secrets, environments, logs, reports, audit backups, distribution outputs, lab results, and project archives. See WORKSPACE_LAYOUT_AND_CLEANUP_POLICY.md.
+
+## Step 31 — Evidence closure, advisor evaluation, and integrated health report (2026-12-26)
+
+Closed the four remaining explicitly unreviewed claims with narrow, qualified assessments and five additional sources. The ledger now contains 37 reviewed claims across 10 of 31 knowledge entries, with 33 direct-support and 7 partial-support source assessments; zero claims remain explicitly unreviewed. This does not certify the other 21 entries or every claim within reviewed entries.
+
+Added a deterministic, fixture-only research-advisor contract evaluator (7/7 scenarios) and an offline integrated Phase G health report. The report combines registry integrity, source freshness, claim-support ledger validation, retrieval quality, and advisor contract checks. The evaluator makes no live-model calls and does not establish live-model factual reliability. The verifier now includes the health report as a required static gate. A direct-script import-path defect was fixed so the health-report script runs both standalone and through the verifier.
+
+Final Phase G snapshot: **31 entries / 66 sources**; **59 current / 7 unknown / 0 stale**; retrieval **47/47 Top-1**, Recall@3 1.0, MRR 1.0, and 5/5 negative controls abstaining; advisor fixtures **7/7**; all 37 registered claim reviews resolved. Claim-level review covers 10/31 entries and remains explicitly incomplete at corpus level. See `PHASE_G_STEP_31_EVIDENCE_AND_ADVISOR_EVALUATION.md`.
+
+Step 31 verification: **42 passed across eight Phase G-focused test files**, plus **10 passed** for the canonical on-chain contract tests. Static verification returned **PHASE_G_VERIFICATION_OK** and `git diff --check` passed. The full repository test suite was attempted but stopped after approximately 34 minutes while still running; the first surfaced failure was a stale coverage-audit expectation (30 entries instead of 31), which was corrected and is covered by the passing focused regression. The full-suite gate remains unverified and is not reported as passed.
+
+**Phase G research/advisory implementation is complete.** The full repository regression remains a separate outstanding verification gate. No production database, market-feed database, collector, scheduler, StrategyEngine, RiskState, Broker, or Execution component was changed. Advisory-only boundary remains in force; execution authority: none.

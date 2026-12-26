@@ -45,3 +45,11 @@ The Phase G PowerShell verification entrypoint now includes this integrated repo
 ## Safety boundary
 
 No provider ingestion, API capture, scheduler mutation, operational database write, StrategyEngine/RiskState/Broker/Execution change, or trading integration was introduced. The entire Phase G layer remains advisory-only with no execution authority.
+
+## Verification
+
+- Phase G focused regression: **42 passed across eight test files**.
+- Canonical on-chain observation contract regression: **10 passed**.
+- Phase G static verification: **PHASE_G_VERIFICATION_OK**; registry 31 entries / 66 sources, retrieval 47/47 Top-1 with all five negative controls abstaining, source audit 59 current / 7 unknown / 0 stale, claim-support ledger 37 reviewed / 0 unreviewed, and advisor fixtures 7/7.
+- `git diff --check` passed after correcting the integrated report's direct-script import path and updating the coverage-audit expectation from 30 to 31 entries.
+- The full repository suite was started but not completed: it ran for approximately 34 minutes and was stopped while still in progress. Its first surfaced failure was the stale coverage-audit count assertion, now fixed and covered by the passing focused regression. The full-suite gate remains unverified.
