@@ -64,6 +64,69 @@ class FakeTradingService:
         )
 
 
+def test_orchestrator_retains_and_passes_market_collection_report(monkeypatch, caplog):
+    import app.trading.orchestrator as orchestrator_module
+
+    class CollectionReport:
+        healthy = False
+        status = "PARTIAL"
+
+        def to_dict(self):
+            return {"status": self.status, "healthy": self.healthy}
+
+        def format_summary(self):
+            return "Market collection PARTIAL"
+
+    collection = CollectionReport()
+
+    class ReportingCollector:
+        async def collect_once(self):
+            return collection
+
+    captured = {}
+
+    def fake_health_report(engine, **kwargs):
+        captured.update(kwargs)
+        return type(
+            "Report",
+            (),
+            {
+                "healthy": False,
+                "issues": ["market data incomplete"],
+                "cash": 1000.0,
+                "spendable_cash": 1000.0,
+                "portfolio_equity": 1000.0,
+                "current_drawdown_pct": 0.0,
+                "halted": False,
+                "open_position_count": 0,
+                "max_concurrent_positions": 3,
+                "market_data": {"status": "PARTIAL"},
+            },
+        )()
+
+    monkeypatch.setattr(
+        orchestrator_module,
+        "build_operator_health_report",
+        fake_health_report,
+    )
+
+    orchestrator = orchestrator_module.TradingOrchestrator(
+        collector=ReportingCollector(),
+        trading_service=FakeTradingService(),
+        strategies={"BTCUSDT": object()},
+        execution_engine=object(),
+    )
+
+    with caplog.at_level("WARNING", logger="app.trading.orchestrator"):
+        asyncio.run(orchestrator.run_once(timestamp=TIMESTAMP))
+
+    assert "market_data=PARTIAL" in caplog.text
+    assert "Market collection PARTIAL" in caplog.text
+    assert orchestrator.last_market_collection_report is collection
+    assert captured["market_collection_report"] is collection
+    assert [call["symbol"] for call in orchestrator.trading_service.calls] == ["BTCUSDT"]
+
+
 def test_orchestrator_collects_before_processing_symbols():
     from app.trading.orchestrator import TradingOrchestrator
 

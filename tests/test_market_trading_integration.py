@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -192,7 +192,7 @@ def test_market_data_flows_from_collector_to_database_and_trading():
     result = service.process_symbol(
         symbol=TEST_SYMBOL,
         strategy=FakeLongStrategy(),
-        timestamp=TIMESTAMP_3,
+        timestamp=TIMESTAMP_3 + timedelta(minutes=1),
     )
 
     assert result.action == "OPEN"

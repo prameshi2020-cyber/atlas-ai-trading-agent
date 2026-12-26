@@ -16,6 +16,7 @@ TIMESTAMP = datetime(
     0,
     tzinfo=timezone.utc,
 )
+EVALUATION_TIME = TIMESTAMP + timedelta(minutes=2)
 
 
 class FakeCandleRepository:
@@ -111,7 +112,7 @@ def test_service_loads_candles_for_requested_symbol_and_timeframe():
     service.process_symbol(
         symbol="BTCUSDT",
         strategy=object(),
-        timestamp=TIMESTAMP,
+        timestamp=EVALUATION_TIME,
     )
 
     assert repository.calls == [
@@ -138,14 +139,14 @@ def test_service_passes_loaded_candles_to_coordinator():
     service.process_symbol(
         symbol="BTCUSDT",
         strategy=strategy,
-        timestamp=TIMESTAMP,
+        timestamp=EVALUATION_TIME,
     )
 
     assert len(coordinator.calls) == 1
     assert coordinator.calls[0]["symbol"] == "BTCUSDT"
     assert coordinator.calls[0]["candles"] == candles
     assert coordinator.calls[0]["strategy"] is strategy
-    assert coordinator.calls[0]["timestamp"] == TIMESTAMP
+    assert coordinator.calls[0]["timestamp"] == EVALUATION_TIME
 
 
 def test_service_returns_coordinator_result():
@@ -162,7 +163,7 @@ def test_service_returns_coordinator_result():
     result = service.process_symbol(
         symbol="BTCUSDT",
         strategy=object(),
-        timestamp=TIMESTAMP,
+        timestamp=EVALUATION_TIME,
     )
 
     assert result.action == "HOLD"
@@ -205,10 +206,12 @@ def test_service_uses_default_one_minute_timeframe():
         coordinator=coordinator,
     )
 
+    assert service.max_candle_age == timedelta(minutes=1)
+
     service.process_symbol(
         symbol="BTCUSDT",
         strategy=object(),
-        timestamp=TIMESTAMP,
+        timestamp=EVALUATION_TIME,
     )
 
     assert repository.calls[0]["timeframe"] == "1m"
@@ -277,7 +280,7 @@ def test_service_with_real_coordinator_accepts_candle_objects():
     result = service.process_symbol(
         symbol="BTCUSDT",
         strategy=LongStrategy(),
-        timestamp=TIMESTAMP + timedelta(minutes=1),
+        timestamp=EVALUATION_TIME,
     )
 
     assert result.action == "OPEN", result.reason
@@ -290,3 +293,116 @@ def test_service_with_real_coordinator_accepts_candle_objects():
 
     assert position is not None
     assert position.side == "LONG"
+
+def test_service_rejects_stale_candles_before_coordinator():
+    from app.trading.market_service import MarketTradingService
+
+    coordinator = FakeCoordinator()
+    service = MarketTradingService(
+        candle_repository=FakeCandleRepository(make_candles()),
+        coordinator=coordinator,
+        max_candle_age=timedelta(minutes=2),
+    )
+
+    result = service.process_symbol(
+        symbol="BTCUSDT",
+        strategy=object(),
+        timestamp=EVALUATION_TIME + timedelta(minutes=3),
+    )
+
+    assert result.action == "REJECT"
+    assert "stale candles" in result.reason
+    assert coordinator.calls == []
+
+
+def test_service_rejects_latest_candle_that_has_not_closed():
+    from app.trading.market_service import MarketTradingService
+
+    coordinator = FakeCoordinator()
+    service = MarketTradingService(
+        candle_repository=FakeCandleRepository(make_candles()),
+        coordinator=coordinator,
+    )
+
+    result = service.process_symbol(
+        symbol="BTCUSDT",
+        strategy=object(),
+        timestamp=TIMESTAMP + timedelta(seconds=90),
+    )
+
+    assert result.action == "REJECT"
+    assert result.reason == "latest candle is not closed at evaluation time"
+    assert coordinator.calls == []
+
+
+def test_service_rejects_naive_evaluation_timestamp():
+    from app.trading.market_service import MarketTradingService
+
+    coordinator = FakeCoordinator()
+    service = MarketTradingService(
+        candle_repository=FakeCandleRepository(make_candles()),
+        coordinator=coordinator,
+    )
+
+    result = service.process_symbol(
+        symbol="BTCUSDT",
+        strategy=object(),
+        timestamp=TIMESTAMP.replace(tzinfo=None),
+    )
+
+    assert result.action == "REJECT"
+    assert result.reason == "evaluation timestamp must be timezone-aware"
+    assert coordinator.calls == []
+
+
+def test_service_rejects_naive_latest_candle_timestamp():
+    from app.trading.market_service import MarketTradingService
+
+    candles = make_candles()
+    candles[-1].timestamp = candles[-1].timestamp.replace(tzinfo=None)
+    coordinator = FakeCoordinator()
+    service = MarketTradingService(
+        candle_repository=FakeCandleRepository(candles),
+        coordinator=coordinator,
+    )
+
+    result = service.process_symbol(
+        symbol="BTCUSDT",
+        strategy=object(),
+        timestamp=EVALUATION_TIME,
+    )
+
+    assert result.action == "REJECT"
+    assert result.reason == "latest candle timestamp must be timezone-aware"
+    assert coordinator.calls == []
+
+
+def test_service_validates_custom_max_candle_age():
+    from app.trading.market_service import MarketTradingService
+
+    with pytest.raises(ValueError, match="max_candle_age must be a positive timedelta"):
+        MarketTradingService(
+            candle_repository=FakeCandleRepository(make_candles()),
+            coordinator=FakeCoordinator(),
+            max_candle_age=timedelta(0),
+        )
+
+
+def test_service_accepts_candle_at_exact_freshness_boundary():
+    from app.trading.market_service import MarketTradingService
+
+    coordinator = FakeCoordinator()
+    service = MarketTradingService(
+        candle_repository=FakeCandleRepository(make_candles()),
+        coordinator=coordinator,
+        max_candle_age=timedelta(minutes=2),
+    )
+
+    result = service.process_symbol(
+        symbol="BTCUSDT",
+        strategy=object(),
+        timestamp=EVALUATION_TIME + timedelta(minutes=2),
+    )
+
+    assert result.action == "HOLD"
+    assert len(coordinator.calls) == 1

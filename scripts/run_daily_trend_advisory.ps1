@@ -16,6 +16,13 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
+$tempRoot = Join-Path $repoRoot 'tmp'
+$pyCacheRoot = Join-Path $tempRoot 'pycache'
+New-Item -ItemType Directory -Path $pyCacheRoot -Force | Out-Null
+$env:TEMP = $tempRoot
+$env:TMP = $tempRoot
+$env:TMPDIR = $tempRoot
+$env:PYTHONPYCACHEPREFIX = $pyCacheRoot
 Set-Location -Path $repoRoot
 
 $pythonExe = Join-Path $repoRoot ".venv\Scripts\python.exe"
@@ -77,7 +84,7 @@ if ($null -ne $dbHashBefore) {
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $radarScript = Join-Path $repoRoot "scripts\run_core3_correlation_radar.py"
 $radarSrcDir = Join-Path $repoRoot "data\research_ohlcv_ext"
-$radarStageDir = Join-Path $repoRoot ".tmp_core3_radar_stage"
+$radarStageDir = Join-Path $repoRoot "tmp\core3_radar_stage"
 $radarOutDir = Join-Path $repoRoot "reports\core3_correlation_radar"
 $radarAdvisoryJson = if (Get-Variable -Name "jsonLatest" -ErrorAction SilentlyContinue) { $jsonLatest } else { Join-Path $repoRoot "reports\daily_trend_advisory\latest_core3.json" }
 $radarPython = if (Get-Variable -Name "pythonExe" -ErrorAction SilentlyContinue) { $pythonExe } else { Join-Path $repoRoot ".venv\Scripts\python.exe" }

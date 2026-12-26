@@ -266,3 +266,20 @@ These values must be configurable.
 
 Parameter optimization will be performed only after
 a substantially larger multi-regime dataset is available.
+
+---
+
+# 12. Market Data Freshness Gate
+
+Strategy evaluation must never use an incomplete, future, or stale latest candle.
+
+- Persisted candle timestamps represent candle **open** times.
+- A candle is eligible only when candle_open + timeframe <= evaluation_time.
+- Candle age is measured from the candle close time to the evaluation time.
+- The maximum accepted candle age must match the execution engine's mark-price freshness limit.
+- Startup wires the same max_mark_age value into both the execution engine and MarketTradingService.
+- The default service limit is one timeframe interval when no explicit limit is supplied.
+- A naive timestamp, an unclosed candle, or a candle older than the limit returns a REJECT result before the coordinator or strategy is called.
+- Stale data must not be replaced with a forming candle, a future candle, or another symbol's price.
+
+This is a fail-closed processing gate, not an automatic position exit. If fresh market data is unavailable, the service refuses to evaluate that symbol; existing positions remain open until valid market data is available or an operator handles them through a separately authorized procedure.

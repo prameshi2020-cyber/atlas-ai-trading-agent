@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime, timezone
+from typing import Any, Callable
 
 from app.trading.execution import ExecutionEngine
 from app.trading.reporting import build_operator_health_report
@@ -39,6 +40,7 @@ class TradingOrchestrator:
         interval_seconds: int = 60,
         execution_engine: ExecutionEngine | None = None,
         health_log_interval_cycles: int = 1,
+        market_status_writer: Callable[[Any], object] | None = None,
     ) -> None:
         if collector is None:
             raise ValueError("collector is required")
@@ -66,6 +68,7 @@ class TradingOrchestrator:
         self.strategies = strategies
         self.interval_seconds = interval_seconds
         self.health_log_interval_cycles = health_log_interval_cycles
+        self.market_status_writer = market_status_writer
 
         candidate = getattr(
             getattr(
@@ -84,6 +87,7 @@ class TradingOrchestrator:
         )
 
         self._cycle_count = 0
+        self.last_market_collection_report = None
 
     async def run_once(
         self,
@@ -94,7 +98,28 @@ class TradingOrchestrator:
         Execute exactly one market/trading cycle.
         """
 
-        await self.collector.collect_once()
+        collection_report = await self.collector.collect_once()
+        if (
+            collection_report is not None
+            and callable(getattr(collection_report, "to_dict", None))
+            and hasattr(collection_report, "healthy")
+        ):
+            self.last_market_collection_report = collection_report
+        else:
+            self.last_market_collection_report = getattr(
+                self.collector, "last_report", None
+            )
+
+        if (
+            self.last_market_collection_report is not None
+            and self.market_status_writer is not None
+        ):
+            try:
+                self.market_status_writer(self.last_market_collection_report)
+            except Exception:
+                logger.exception(
+                    "Could not persist market status snapshot (trading continues)"
+                )
 
         if timestamp is None:
             timestamp = datetime.now(timezone.utc)
@@ -157,13 +182,29 @@ class TradingOrchestrator:
                     self.execution_engine,
                     evaluation_time=timestamp,
                     include_journal=False,
+                    market_collection_report=self.last_market_collection_report,
                 )
 
                 log = logger.info if report.healthy else logger.warning
+                market_data = getattr(report, "market_data", None)
+                market_data_status = (
+                    market_data.get("status", "UNKNOWN")
+                    if isinstance(market_data, dict)
+                    else "UNAVAILABLE"
+                )
+                market_data_summary = "unavailable"
+                summary_method = getattr(
+                    self.last_market_collection_report,
+                    "format_summary",
+                    None,
+                )
+                if callable(summary_method):
+                    market_data_summary = summary_method()
+
                 log(
                     "Operator health [cycle=%d healthy=%s]: cash=%.2f "
                     "spendable=%s equity=%s drawdown=%s halted=%s "
-                    "positions=%d/%d issues=%s",
+                    "positions=%d/%d market_data=%s market_summary=%s issues=%s",
                     self._cycle_count,
                     report.healthy,
                     report.cash,
@@ -173,6 +214,8 @@ class TradingOrchestrator:
                     report.halted,
                     report.open_position_count,
                     report.max_concurrent_positions,
+                    market_data_status,
+                    market_data_summary,
                     report.issues,
                 )
             except Exception:

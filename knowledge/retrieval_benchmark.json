@@ -1,0 +1,267 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "risk_position_sizing",
+      "query": "risk based position sizing stop distance capital risk",
+      "expected_top_id": "risk_position_sizing"
+    },
+    {
+      "id": "backtest_overfitting",
+      "query": "backtest multiple testing overfitting holdout",
+      "expected_top_id": "backtest_overfitting"
+    },
+    {
+      "id": "transaction_costs",
+      "query": "fees spread slippage market impact funding net expectancy",
+      "expected_top_id": "transaction_costs"
+    },
+    {
+      "id": "crypto_perpetual_funding",
+      "query": "perpetual funding interval positive negative rates",
+      "expected_top_id": "crypto_perpetual_funding"
+    },
+    {
+      "id": "market_microstructure",
+      "query": "order book spread depth liquidity",
+      "expected_top_id": "market_microstructure"
+    },
+    {
+      "id": "momentum_and_reversal",
+      "query": "crypto momentum reversal regime conditional",
+      "expected_top_id": "momentum_and_reversal"
+    },
+    {
+      "id": "portfolio_risk",
+      "query": "portfolio drawdown correlation tail risk",
+      "expected_top_id": "portfolio_risk"
+    },
+    {
+      "id": "crypto_social_manipulation",
+      "query": "social media influencer rumor promotion manipulation",
+      "expected_top_id": "crypto_social_manipulation"
+    },
+    {
+      "id": "market_data_integrity",
+      "query": "OHLCV data integrity stale gaps duplicate timestamps",
+      "expected_top_id": "market_data_integrity"
+    },
+    {
+      "id": "on_chain_exchange_flows",
+      "query": "on chain exchange flows wallet labels point in time",
+      "expected_top_id": "on_chain_exchange_flows"
+    },
+    {
+      "id": "options_implied_volatility_skew",
+      "query": "options implied volatility skew term structure",
+      "expected_top_id": "options_implied_volatility_skew"
+    },
+    {
+      "id": "stablecoin_and_venue_risk",
+      "query": "stablecoin depeg exchange venue counterparty risk",
+      "expected_top_id": "stablecoin_and_venue_risk"
+    },
+    {
+      "id": "derivatives_positioning_context",
+      "query": "open interest funding liquidation long short positioning",
+      "expected_top_id": "derivatives_positioning_context"
+    },
+    {
+      "id": "market_regime_multidimensional",
+      "query": "market regime trend volatility range transition",
+      "expected_top_id": "market_regime_multidimensional"
+    },
+    {
+      "id": "signal_score_calibration",
+      "query": "calibrated probability signal confidence",
+      "expected_top_id": "signal_score_calibration"
+    },
+    {
+      "id": "trade_expectancy_break_even",
+      "query": "break even win rate expectancy average win loss",
+      "expected_top_id": "trade_expectancy_break_even"
+    },
+    {
+      "id": "trend_following_evidence_and_limits",
+      "query": "trend following evidence long term diversified futures",
+      "expected_top_id": "trend_following_evidence_and_limits"
+    },
+    {
+      "id": "macro_policy_and_indicator_transmission",
+      "query": "Federal Reserve FOMC monetary policy inflation labor market interest rate transmission",
+      "expected_top_id": "macro_policy_and_indicator_transmission"
+    },
+    {
+      "id": "macro_data_vintages_and_revisions",
+      "query": "ALFRED FRED vintage revised economic data first release point in time",
+      "expected_top_id": "macro_data_vintages_and_revisions"
+    },
+    {
+      "id": "fx_market_structure_and_reference_rates",
+      "query": "OTC foreign exchange market carry trade BIS dealer fragmentation currency reference rate",
+      "expected_top_id": "fx_market_structure_and_reference_rates"
+    },
+    {
+      "id": "gold_market_drivers_and_flows",
+      "query": "gold market demand opportunity cost real yields central bank gold ETF holdings flows",
+      "expected_top_id": "gold_market_drivers_and_flows"
+    },
+    {
+      "id": "equities_fundamental_filings_and_events",
+      "query": "SEC EDGAR XBRL 10-K 10-Q company financial statement filing acceptance timestamp",
+      "expected_top_id": "equities_fundamental_filings_and_events"
+    },
+    {
+      "id": "etf_flows_creation_redemption_and_positioning",
+      "query": "ETF net issuance gross issuance redemptions mutual fund flows COT positioning",
+      "expected_top_id": "etf_flows_creation_redemption_and_positioning"
+    },
+    {
+      "id": "cross_asset_macro_transmission_and_correlation",
+      "query": "cross asset correlation regime macro transmission real yields dollar gold equities",
+      "expected_top_id": "cross_asset_macro_transmission_and_correlation"
+    },
+    {
+      "id": "news_event_study_provenance_and_surprise",
+      "query": "event study timestamp publication release surprise consensus revision market attribution",
+      "expected_top_id": "news_event_study_provenance_and_surprise"
+    },
+    {
+      "id": "fx_balance_of_payments_and_market_turnover",
+      "query": "FX balance of payments external accounts capital flows BIS turnover currency regime",
+      "expected_top_id": "fx_balance_of_payments_and_market_turnover"
+    },
+    {
+      "id": "fx_swaps_forwards_basis_and_carry",
+      "query": "FX swaps forwards cross currency basis covered interest parity carry funding risk",
+      "expected_top_id": "fx_swaps_forwards_basis_and_carry"
+    },
+    {
+      "id": "equity_valuation_cash_flows_and_cost_of_capital",
+      "query": "equity valuation DCF FCFF FCFE cost of capital WACC terminal value",
+      "expected_top_id": "equity_valuation_cash_flows_and_cost_of_capital"
+    },
+    {
+      "id": "equity_earnings_and_reporting_quality",
+      "query": "earnings quality financial reporting accruals revenue recognition cash flow restatement",
+      "expected_top_id": "equity_earnings_and_reporting_quality"
+    },
+    {
+      "id": "fx_bop_vintages",
+      "query": "current account balance of payments reserves international investment position revision vintage",
+      "expected_top_id": "fx_balance_of_payments_and_market_turnover"
+    },
+    {
+      "id": "fx_swap_basis",
+      "query": "cross currency basis swap forward points covered interest parity collateral funding stress",
+      "expected_top_id": "fx_swaps_forwards_basis_and_carry"
+    },
+    {
+      "id": "fx_turnover_not_direction",
+      "query": "BIS gross OTC foreign exchange turnover dealer reporting not net capital flows",
+      "expected_top_id": "fx_balance_of_payments_and_market_turnover"
+    },
+    {
+      "id": "fx_reference_not_tradeable",
+      "query": "central bank FX reference exchange rates informational not executable bid ask",
+      "expected_top_id": "fx_market_structure_and_reference_rates"
+    },
+    {
+      "id": "equity_fcff_fcfe",
+      "query": "free cash flow to firm equity discount rate cost of equity WACC",
+      "expected_top_id": "equity_valuation_cash_flows_and_cost_of_capital"
+    },
+    {
+      "id": "equity_terminal_sensitivity",
+      "query": "DCF terminal value discount rate sensitivity assumptions valuation uncertainty",
+      "expected_top_id": "equity_valuation_cash_flows_and_cost_of_capital"
+    },
+    {
+      "id": "equity_cash_earnings",
+      "query": "earnings quality accruals operating cash flow reconciliation nonrecurring income statement",
+      "expected_top_id": "equity_earnings_and_reporting_quality"
+    },
+    {
+      "id": "equity_filing_vintage",
+      "query": "SEC filing acceptance timestamp XBRL period point in time restatement",
+      "expected_top_id": "equities_fundamental_filings_and_events"
+    },
+    {
+      "id": "equity_revenue_quality",
+      "query": "revenue recognition contract assets deferred revenue non GAAP adjustment",
+      "expected_top_id": "equity_earnings_and_reporting_quality"
+    },
+    {
+      "id": "cross_asset_real_yields",
+      "query": "real yields dollar gold equities cross asset correlation regime shift",
+      "expected_top_id": "cross_asset_macro_transmission_and_correlation"
+    },
+    {
+      "id": "event_study_release",
+      "query": "economic release timestamp consensus surprise revision event study leakage",
+      "expected_top_id": "news_event_study_provenance_and_surprise"
+    },
+    {
+      "id": "event_study_causality",
+      "query": "event study confounding simultaneous news attribution causality",
+      "expected_top_id": "news_event_study_provenance_and_surprise"
+    },
+    {
+      "id": "social_hygiene_unverified_leads",
+      "query": "unverified leads paid promotion opinions rumor corroborate timestamp",
+      "expected_top_id": "social_signal_hygiene"
+    },
+    {
+      "id": "social_hygiene_claim_type",
+      "query": "posts unverified lead opinion paid promotion claim type corroboration",
+      "expected_top_id": "social_signal_hygiene"
+    },
+    {
+      "id": "social_hygiene_advisory_sentiment",
+      "query": "social sentiment advisory only timestamp source conflict paid promotion",
+      "expected_top_id": "social_signal_hygiene"
+    },
+    {
+      "id": "cross_chain_utxo_account_models",
+      "query": "UTXO account model active addresses circulating supply",
+      "expected_top_id": "cross_chain_metric_semantics"
+    },
+    {
+      "id": "cross_chain_active_address_provider_semantics",
+      "query": "active addresses failed transactions smart contract calls provider definitions",
+      "expected_top_id": "cross_chain_metric_semantics"
+    },
+    {
+      "id": "cross_chain_circulating_supply_methodology",
+      "query": "circulating supply locked tokens total supply methodology",
+      "expected_top_id": "cross_chain_metric_semantics"
+    }
+  ],
+  "negative_cases": [
+    {
+      "id": "unrelated_home_network",
+      "query": "how to configure a home router wifi mesh",
+      "expected_no_match": true
+    },
+    {
+      "id": "unrelated_sourdough",
+      "query": "sourdough bread fermentation hydration starter recipe",
+      "expected_no_match": true
+    },
+    {
+      "id": "unrelated_classical_music",
+      "query": "classical music orchestration counterpoint symphony",
+      "expected_no_match": true
+    },
+    {
+      "id": "generic_market_repetition",
+      "query": "market market market",
+      "expected_no_match": true
+    },
+    {
+      "id": "unrelated_quantum_physics",
+      "query": "quantum chromodynamics particle collider lattice gauge theory",
+      "expected_no_match": true
+    }
+  ]
+}

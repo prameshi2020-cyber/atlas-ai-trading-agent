@@ -9,6 +9,13 @@ $ErrorActionPreference = "Stop"
 
 $projectRoot = "E:\ATLAS"
 Set-Location -Path $projectRoot
+$tempRoot = Join-Path $projectRoot "tmp"
+$pyCacheRoot = Join-Path $tempRoot "pycache"
+New-Item -ItemType Directory -Path $pyCacheRoot -Force | Out-Null
+$env:TEMP = $tempRoot
+$env:TMP = $tempRoot
+$env:TMPDIR = $tempRoot
+$env:PYTHONPYCACHEPREFIX = $pyCacheRoot
 
 $pythonExe = Join-Path $projectRoot ".venv\Scripts\python.exe"
 if (-not (Test-Path -LiteralPath $pythonExe)) {

@@ -77,9 +77,10 @@ async def test_main_wires_paper_trading_pipeline(monkeypatch):
             events.append("coordinator_created")
 
     class FakeTradingService:
-        def __init__(self, *, coordinator, timeframe="1m"):
+        def __init__(self, *, coordinator, timeframe="1m", max_candle_age=None):
             created["service_coordinator"] = coordinator
             created["service_timeframe"] = timeframe
+            created["service_max_candle_age"] = max_candle_age
             events.append("service_created")
 
     class FakeStrategy:
@@ -225,6 +226,7 @@ async def test_main_wires_paper_trading_pipeline(monkeypatch):
 
     assert created["coordinator_runner"] is not None
     assert created["service_coordinator"] is not None
+    assert created["service_max_candle_age"] == created["engine_max_mark_age"]
 
     assert (
         created["orchestrator_collector"] is not None
@@ -324,7 +326,7 @@ async def test_main_initializes_all_databases(monkeypatch):
             pass
 
     class FakeTradingService:
-        def __init__(self, *, coordinator, timeframe="1m"):
+        def __init__(self, *, coordinator, timeframe="1m", max_candle_age=None):
             pass
 
     class FakeStrategy:

@@ -1,0 +1,50 @@
+{
+  "folders": [
+    { "name": "ATLAS Core", "path": "E:\\ATLAS" },
+    { "name": "ATLAS Lab", "path": "E:\\ATLAS Lab" },
+    { "name": "ATLAS Intelligence Lab", "path": "E:\\ATLAS-Intelligence-Lab" },
+    { "name": "Atomic Risk-State Engine (isolated)", "path": "E:\\atomic-risk-state-engine" }
+  ],
+  "settings": {
+    "files.exclude": {
+      "**/__pycache__": true,
+      "**/.pytest_cache": true,
+      "**/.pytest_tmp*": true,
+      "**/.ruff_cache": true,
+      "**/.mypy_cache": true,
+      "**/.coverage": true,
+      "**/htmlcov": true,
+      "**/.venv": true,
+      "**/venv": true,
+      "**/node_modules": true
+    },
+    "search.exclude": {
+      "**/__pycache__": true,
+      "**/.pytest_cache": true,
+      "**/.pytest_tmp*": true,
+      "**/.ruff_cache": true,
+      "**/.mypy_cache": true,
+      "**/.coverage": true,
+      "**/htmlcov": true,
+      "**/.venv": true,
+      "**/venv": true,
+      "**/node_modules": true,
+      "**/*.sqlite": true,
+      "**/*.sqlite3": true,
+      "**/*.db": true,
+      "**/*.log": true
+    },
+    "files.trimTrailingWhitespace": true,
+    "files.insertFinalNewline": true,
+    "workbench.editor.labelFormat": "medium"
+  },
+  "extensions": {
+    "recommendations": [
+      "ms-python.python",
+      "ms-python.vscode-pylance",
+      "charliermarsh.ruff",
+      "eamodio.gitlens",
+      "tamasfe.even-better-toml"
+    ]
+  }
+}

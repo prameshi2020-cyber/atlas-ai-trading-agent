@@ -14,7 +14,7 @@ def test_radar_non_blocking_block_and_finally_cleanup() -> None:
     # 1. وجود برچسب و فراخوانی اسکریپت رادار
     assert "[RADAR_NON_BLOCKING]" in text
     assert "run_core3_correlation_radar.py" in text
-    assert ".tmp_core3_radar_stage" in text
+    assert r"tmp\core3_radar_stage" in text
 
     # 2. محدود کردن بررسی به بلوک رادار و وجود finally برای پاک‌سازی موقت
     radar_header = "# --- Optional Non-Blocking Core-3 Correlation & Trigger Radar ---"

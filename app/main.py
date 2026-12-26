@@ -30,6 +30,7 @@ from app.database.models import (
 from app.market.binance import BinanceProvider
 from app.market.gateio import GateIoProvider
 from app.market.collector import MarketCollector
+from app.market.status_store import write_market_status
 from app.market.warmup import MarketWarmup
 from app.risk.models import RiskConfig
 import os
@@ -91,6 +92,13 @@ async def main() -> None:
             settings, "minimum_position_size", DEFAULT_MINIMUM_POSITION_SIZE
         ),
     )
+    max_mark_age = timedelta(
+        seconds=max(
+            settings.market_poll_interval_seconds * 2,
+            timeframe_seconds * 2,
+            120,
+        )
+    )
     engine = create_paper_trading_engine(
         initial_cash=10_000.0,
         fee_rate=getattr(settings, "paper_fee_rate", DEFAULT_PAPER_FEE_RATE),
@@ -99,13 +107,7 @@ async def main() -> None:
         ),
         risk_config=risk_config,
         timeframe=timeframe,
-        max_mark_age=timedelta(
-            seconds=max(
-                settings.market_poll_interval_seconds * 2,
-                timeframe_seconds * 2,
-                120,
-            )
-        ),
+        max_mark_age=max_mark_age,
     )
 
     if settings.defer_execution:
@@ -187,6 +189,7 @@ async def main() -> None:
     trading_service = MarketTradingService(
         coordinator=coordinator,
         timeframe=timeframe,
+        max_candle_age=max_mark_age,
     )
 
     fast_period = getattr(
@@ -250,6 +253,9 @@ async def main() -> None:
         strategies=strategies,
         interval_seconds=settings.market_poll_interval_seconds,
     )
+    # Keep the optional diagnostics sink outside the constructor contract so
+    # existing orchestrator factories and test doubles remain compatible.
+    orchestrator.market_status_writer = write_market_status
 
     await orchestrator.run()
 

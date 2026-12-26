@@ -74,6 +74,7 @@ class OperatorHealthReport:
     pending_intents_count: int
     executing_intents_count: int
     performance: Any | None = None
+    market_data: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """
@@ -135,6 +136,7 @@ class OperatorHealthReport:
             "pending_intents_count": self.pending_intents_count,
             "executing_intents_count": self.executing_intents_count,
             "performance": performance,
+            "market_data": self.market_data,
         }
 
     def format_summary(self) -> str:
@@ -229,6 +231,22 @@ class OperatorHealthReport:
                 f" net_pnl={self.performance.net_pnl:.2f}"
             )
 
+        if self.market_data is not None:
+            lines.append(
+                "Market data: "
+                f"status={self.market_data.get('status', 'UNKNOWN')} "
+                f"timeframe={self.market_data.get('timeframe', 'n/a')}"
+            )
+            for feed_name in ("tickers", "candles"):
+                feed = self.market_data.get(feed_name)
+                if isinstance(feed, dict):
+                    lines.append(
+                        f"  {feed_name}: status={feed.get('status', 'UNKNOWN')} "
+                        f"saved={len(feed.get('saved_symbols', []))}/"
+                        f"{len(feed.get('requested_symbols', []))} "
+                        f"missing={feed.get('missing_symbols', [])}"
+                    )
+
         return "\n".join(lines)
 
 
@@ -317,6 +335,7 @@ def build_operator_health_report(
     *,
     evaluation_time: datetime | None = None,
     include_journal: bool = True,
+    market_collection_report: Any | None = None,
 ) -> OperatorHealthReport:
     """
     Read-only diagnostic snapshot of the trading stack. Never raises for
@@ -482,6 +501,15 @@ def build_operator_health_report(
     if risk_state.halted:
         issues.append(f"risk manager halted: {risk_state.halt_reason}")
 
+    market_data = None
+    if market_collection_report is not None:
+        market_data = market_collection_report.to_dict()
+        if not market_collection_report.healthy:
+            issues.append(
+                "market data collection incomplete: "
+                + market_collection_report.format_summary()
+            )
+
     # ---- deferred intents (read-only) ---------------------------------
     pending = load_pending_intents(status="PENDING")
     executing = load_pending_intents(status="EXECUTING")
@@ -517,6 +545,7 @@ def build_operator_health_report(
         pending_intents_count=len(pending),
         executing_intents_count=len(executing),
         performance=performance,
+        market_data=market_data,
     )
 
 

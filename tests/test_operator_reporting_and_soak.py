@@ -164,6 +164,63 @@ def test_clean_flat_engine_reports_healthy_with_exact_parity():
     assert report.performance.total_trades == 0
 
 
+def test_operator_report_includes_market_collection_health():
+    from app.market.collector import (
+        FeedCollectionReport,
+        MarketCollectionReport,
+    )
+
+    engine = make_engine()
+    feed = FeedCollectionReport(
+        feed="candles",
+        requested_symbols=("BTCUSDT", "ETHUSDT"),
+        received_symbols=("BTCUSDT",),
+        saved_symbols=("BTCUSDT",),
+        missing_symbols=("ETHUSDT",),
+        unexpected_symbols=(),
+        duplicate_symbols=(),
+        fetch_errors={"ETHUSDT": "ConnectError: refused"},
+        save_errors={},
+        provider_error=None,
+    )
+    healthy_tickers = FeedCollectionReport(
+        feed="tickers",
+        requested_symbols=("BTCUSDT", "ETHUSDT"),
+        received_symbols=("BTCUSDT", "ETHUSDT"),
+        saved_symbols=("BTCUSDT", "ETHUSDT"),
+        missing_symbols=(),
+        unexpected_symbols=(),
+        duplicate_symbols=(),
+        fetch_errors={},
+        save_errors={},
+        provider_error=None,
+    )
+    collection = MarketCollectionReport(
+        started_at=TS,
+        completed_at=TS + timedelta(seconds=1),
+        timeframe="1m",
+        tickers=healthy_tickers,
+        candles=feed,
+    )
+
+    report = build_operator_health_report(
+        engine,
+        evaluation_time=TS,
+        include_journal=False,
+        market_collection_report=collection,
+    )
+
+    payload = report.to_dict()
+    summary = report.format_summary()
+
+    assert report.healthy is False
+    assert payload["market_data"]["status"] == "PARTIAL"
+    assert payload["market_data"]["candles"]["missing_symbols"] == ["ETHUSDT"]
+    assert "market data collection incomplete" in report.issues[-1]
+    assert "Market data: status=PARTIAL" in summary
+    assert "missing=['ETHUSDT']" in summary
+
+
 def test_to_dict_and_format_summary_include_key_metrics():
     engine = make_engine()
 

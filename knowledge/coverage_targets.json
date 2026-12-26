@@ -1,0 +1,254 @@
+{
+  "version": 1,
+  "description": "Read-only target coverage inventory for ATLAS research knowledge. Counts matching curated entries only; it does not certify source freshness or claim quality.",
+  "coverage_rules": {
+    "zero_matches": "gap",
+    "below_minimum_entries": "partial",
+    "meets_minimum_entries": "covered"
+  },
+  "targets": [
+    {
+      "id": "crypto_derivatives",
+      "label": "Crypto spot/perpetual mechanics and positioning",
+      "domains": [
+        "crypto_derivatives",
+        "crypto_operations"
+      ],
+      "tags": [
+        "perpetual",
+        "funding",
+        "open interest",
+        "derivatives"
+      ],
+      "minimum_entries": 2,
+      "priority": "core"
+    },
+    {
+      "id": "market_microstructure",
+      "label": "Market microstructure and liquidity",
+      "domains": [
+        "microstructure"
+      ],
+      "tags": [
+        "order book",
+        "liquidity",
+        "spread"
+      ],
+      "minimum_entries": 2,
+      "priority": "core"
+    },
+    {
+      "id": "strategy_research",
+      "label": "Strategy hypotheses and empirical validation",
+      "domains": [
+        "strategy_research",
+        "research"
+      ],
+      "tags": [
+        "walk forward",
+        "overfitting",
+        "momentum"
+      ],
+      "minimum_entries": 2,
+      "priority": "core"
+    },
+    {
+      "id": "risk_portfolio",
+      "label": "Risk and portfolio construction",
+      "domains": [
+        "risk",
+        "portfolio_risk"
+      ],
+      "tags": [
+        "drawdown",
+        "risk budget",
+        "correlation"
+      ],
+      "minimum_entries": 2,
+      "priority": "core"
+    },
+    {
+      "id": "data_integrity",
+      "label": "Market-data quality and operational integrity",
+      "domains": [
+        "operations"
+      ],
+      "tags": [
+        "data quality",
+        "stale data",
+        "rate limits"
+      ],
+      "minimum_entries": 1,
+      "priority": "core"
+    },
+    {
+      "id": "model_validation",
+      "label": "Model-score calibration and performance measurement",
+      "domains": [
+        "model_validation",
+        "performance_measurement"
+      ],
+      "tags": [
+        "probability calibration",
+        "expectancy",
+        "Brier score"
+      ],
+      "minimum_entries": 2,
+      "priority": "core"
+    },
+    {
+      "id": "on_chain",
+      "label": "On-chain data methodology and wallet-label uncertainty",
+      "domains": [
+        "on_chain"
+      ],
+      "tags": [
+        "on-chain",
+        "exchange flows"
+      ],
+      "minimum_entries": 1,
+      "priority": "secondary"
+    },
+    {
+      "id": "social_intelligence",
+      "label": "Social intelligence, manipulation, and promotion risk",
+      "domains": [
+        "alternative_data",
+        "market_integrity"
+      ],
+      "tags": [
+        "social media",
+        "pump dump",
+        "influencer"
+      ],
+      "minimum_entries": 2,
+      "priority": "secondary"
+    },
+    {
+      "id": "options",
+      "label": "Options volatility, skew, and term structure",
+      "domains": [
+        "derivatives"
+      ],
+      "tags": [
+        "options",
+        "implied volatility",
+        "skew"
+      ],
+      "minimum_entries": 1,
+      "priority": "secondary"
+    },
+    {
+      "id": "macro_central_banks",
+      "label": "Macroeconomics, inflation, rates, and central-bank policy",
+      "domains": [
+        "macro",
+        "macro_data",
+        "macroeconomics",
+        "central_banks"
+      ],
+      "tags": [
+        "inflation",
+        "interest rates",
+        "central bank",
+        "federal reserve"
+      ],
+      "minimum_entries": 2,
+      "priority": "core"
+    },
+    {
+      "id": "fx",
+      "label": "Fiat FX markets, currency regimes, and carry",
+      "domains": [
+        "fx",
+        "foreign_exchange"
+      ],
+      "tags": [
+        "forex",
+        "currency",
+        "exchange rate",
+        "carry trade"
+      ],
+      "minimum_entries": 2,
+      "priority": "core"
+    },
+    {
+      "id": "equities_fundamentals",
+      "label": "Equities, earnings, valuation, and corporate events",
+      "domains": [
+        "equities",
+        "fundamentals"
+      ],
+      "tags": [
+        "equities",
+        "earnings",
+        "valuation",
+        "balance sheet"
+      ],
+      "minimum_entries": 2,
+      "priority": "core"
+    },
+    {
+      "id": "gold_commodities",
+      "label": "Gold, precious metals, and commodity drivers",
+      "domains": [
+        "commodities",
+        "precious_metals"
+      ],
+      "tags": [
+        "gold",
+        "real yields",
+        "commodity",
+        "precious metals"
+      ],
+      "minimum_entries": 2,
+      "priority": "core"
+    },
+    {
+      "id": "news_event_research",
+      "label": "News/event research, provenance, and impact attribution",
+      "domains": [
+        "news",
+        "event_research"
+      ],
+      "tags": [
+        "news",
+        "event study",
+        "publication time",
+        "event time"
+      ],
+      "minimum_entries": 2,
+      "priority": "core"
+    },
+    {
+      "id": "cross_asset",
+      "label": "Cross-asset relationships and macro regime transmission",
+      "domains": [
+        "cross_asset",
+        "macro"
+      ],
+      "tags": [
+        "cross asset",
+        "intermarket",
+        "correlation regime"
+      ],
+      "minimum_entries": 2,
+      "priority": "secondary"
+    },
+    {
+      "id": "fund_flows",
+      "label": "ETF, fund, and institutional flow methodology",
+      "domains": [
+        "fund_flows",
+        "etf_flows"
+      ],
+      "tags": [
+        "ETF flows",
+        "fund flows",
+        "institutional flows"
+      ],
+      "minimum_entries": 1,
+      "priority": "secondary"
+    }
+  ]
+}

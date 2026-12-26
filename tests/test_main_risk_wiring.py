@@ -87,6 +87,10 @@ def test_main_passes_configured_risk_fee_and_strategy_settings(monkeypatch):
     orch_kwargs = captured["orchestrator"]
     assert orch_kwargs["collector"].timeframe == "5m"
     assert orch_kwargs["trading_service"].timeframe == "5m"
+    assert (
+        orch_kwargs["trading_service"].max_candle_age
+        == timedelta(seconds=600)
+    )
     runner = orch_kwargs["trading_service"].coordinator.runner
     assert runner.stop_policy.atr_multiplier == 2.5
 
@@ -123,6 +127,10 @@ def test_main_falls_back_to_defaults_on_minimal_settings_stub(monkeypatch):
     assert engine_kwargs["timeframe"] == "1m"
     assert engine_kwargs["max_mark_age"] == timedelta(seconds=120)
     assert captured["warmup"]["timeframe"] == "1m"
+    assert (
+        captured["orchestrator"]["trading_service"].max_candle_age
+        == timedelta(seconds=120)
+    )
     rc = engine_kwargs["risk_config"]
     assert rc.risk_per_trade == 0.01
     assert rc.maximum_position_pct == 1.0

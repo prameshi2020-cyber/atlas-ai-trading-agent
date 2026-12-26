@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import httpx
 
 from app.config.settings import DEFAULT_GATEIO_BASE_URL, parse_gateio_base_url, settings
-from app.market.base import MarketDataProvider
+from app.market.base import MarketDataProvider, _describe_error
 from app.market.models import Candle, Ticker
 
 
@@ -243,6 +243,20 @@ class GateIoProvider(MarketDataProvider):
             )
 
         return candles[-1]
+
+    async def get_candles_detailed(
+        self,
+        symbols: list[str],
+        timeframe: str = "1m",
+    ) -> tuple[list[Candle], dict[str, str]]:
+        results: list[Candle] = []
+        errors: dict[str, str] = {}
+        for symbol in symbols:
+            try:
+                results.append(await self.get_candle(symbol, timeframe))
+            except Exception as exc:
+                errors[symbol] = _describe_error(exc)
+        return results, errors
 
     async def get_candles(
         self,

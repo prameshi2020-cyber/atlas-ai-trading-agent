@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "as_of": "2026-12-26",
+  "entities": [
+    {
+      "id": "binance",
+      "canonical_name": "Binance",
+      "publisher_labels": [
+        "Binance Academy",
+        "Binance Developer Documentation",
+        "Binance Spot API Docs",
+        "Binance Support"
+      ],
+      "grouping_scope": "organization_family",
+      "rationale": "Official Binance ecosystem, education, developer documentation, and support channels. This groups publisher labels under the same organization family; it does not assert identical editorial control or independent evidence.",
+      "evidence": [
+        {
+          "url": "https://www.binance.com/en/about",
+          "supports": "Binance describes Academy as part of its wider ecosystem."
+        },
+        {
+          "url": "https://www.binance.com/en/academy/articles/editorial-policy",
+          "supports": "Binance Academy identifies itself as Binance's educational arm and separately describes its editorial process."
+        },
+        {
+          "url": "https://developers.binance.com/en/docs/introduction",
+          "supports": "The developer portal identifies itself as official Binance API documentation."
+        },
+        {
+          "url": "https://github.com/binance/binance-spot-api-docs/blob/master/README.md",
+          "supports": "The repository identifies the content as official documentation for Binance APIs and streams."
+        }
+      ]
+    },
+    {
+      "id": "cftc",
+      "canonical_name": "Commodity Futures Trading Commission",
+      "publisher_labels": [
+        "CFTC",
+        "U.S. Commodity Futures Trading Commission"
+      ],
+      "grouping_scope": "same_agency",
+      "rationale": "The acronym and expanded publisher label refer to the same U.S. federal agency.",
+      "evidence": [
+        {
+          "url": "https://www.cftc.gov/About/AboutTheCommission",
+          "supports": "The agency's official page describes the Commodity Futures Trading Commission and its mission."
+        },
+        {
+          "url": "https://www.cftc.gov/Contact/index.htm",
+          "supports": "The official contact page gives the full agency name."
+        }
+      ]
+    },
+    {
+      "id": "glassnode",
+      "canonical_name": "Glassnode",
+      "publisher_labels": [
+        "Glassnode Documentation",
+        "Glassnode Research"
+      ],
+      "grouping_scope": "same_company",
+      "rationale": "The documentation and research labels identify different Glassnode content channels, not separate publisher organizations.",
+      "evidence": [
+        {
+          "url": "https://docs.glassnode.com/",
+          "supports": "The documentation identifies the Glassnode data and intelligence platform."
+        },
+        {
+          "url": "https://glassnode.com/about",
+          "supports": "Glassnode's official company page describes its market-intelligence and research business."
+        }
+      ]
+    }
+  ]
+}

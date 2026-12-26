@@ -1,0 +1,510 @@
+{
+  "version": 1,
+  "reviewed_at": "2026-12-26",
+  "review_method": "Manual review of publisher pages opened during this step; assessments are claim-specific and limited to inspected page content.",
+  "scope_note": "supports means the inspected source directly supports the narrow claim as written. partial_support means only part of the claim or only a publisher-specific instance is supported. not_reviewed means no substantive assessment has been made. This ledger does not certify the full knowledge entry or any future model-generated claim. Step 28 adds narrow on-chain data-integrity reviews; provider-specific semantics are not generalized across chains or vendors. Step 29 adds cross-chain protocol and metric comparability reviews; the reviewed rules remain scoped to the named networks and providers.",
+  "reviews": [
+    {
+      "id": "risk_position_size_inputs",
+      "entry_id": "risk_position_sizing",
+      "claim": "Position sizing should account for both the stop location and the account amount or percentage at risk.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "cme_position_size",
+          "outcome": "supports",
+          "basis": "The CME lesson explicitly identifies stop placement and the account percentage or dollar amount at risk as the two inputs needed to determine position size.",
+          "limitations": "Professional education for futures trading; it does not validate ATLAS-specific contract conversion, fee, slippage, minimum-size, or notional-limit implementation."
+        }
+      ]
+    },
+    {
+      "id": "risk_position_size_formula",
+      "entry_id": "risk_position_sizing",
+      "claim": "The general sizing calculation is account risk budget divided by stop distance, adjusted for contract value and trading frictions.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "cme_position_size",
+          "outcome": "partial_support",
+          "basis": "The CME lesson gives a tick-distance and tick-value example that demonstrates the relationship between stop distance, per-contract risk, and contract count.",
+          "limitations": "The page does not state the exact generalized formula or cover ATLAS fee, spread, slippage, minimum-size, and notional-limit adjustments."
+        }
+      ]
+    },
+    {
+      "id": "risk_stop_gap_loss",
+      "entry_id": "risk_position_sizing",
+      "claim": "A stop may not cap realized loss during gaps or illiquid conditions.",
+      "status": "not_reviewed",
+      "assessments": []
+    },
+    {
+      "id": "funding_periodic_transfer",
+      "entry_id": "crypto_perpetual_funding",
+      "claim": "Perpetual funding is a periodic cash flow exchanged between long and short position holders.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "binance_funding_faq",
+          "outcome": "supports",
+          "basis": "Binance describes funding rates as periodic cash flows exchanged between long and short holders.",
+          "limitations": "The reviewed source describes Binance Futures; do not generalize its exact implementation to other venues."
+        }
+      ]
+    },
+    {
+      "id": "funding_payment_direction",
+      "entry_id": "crypto_perpetual_funding",
+      "claim": "On Binance Futures, positive funding generally means longs pay shorts, while negative funding generally means shorts pay longs.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "binance_funding_faq",
+          "outcome": "supports",
+          "basis": "The Binance FAQ explicitly describes payer direction for positive and negative funding rates.",
+          "limitations": "This is a Binance-specific source and the publisher wording is probabilistic ('usually')."
+        }
+      ]
+    },
+    {
+      "id": "funding_venue_specific_rules",
+      "entry_id": "crypto_perpetual_funding",
+      "claim": "Funding intervals and calculations vary by venue and contract.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "binance_funding_faq",
+          "outcome": "partial_support",
+          "basis": "The Binance FAQ documents Binance-specific calculation details and states that intervals can be adjusted for individual perpetual contracts.",
+          "limitations": "A single Binance source cannot establish cross-venue variation. Additional primary documentation from other venues is required."
+        }
+      ]
+    },
+    {
+      "id": "social_media_tips_unverified",
+      "entry_id": "social_signal_hygiene",
+      "claim": "Social-media tips should not be treated as sufficient evidence for a crypto purchase or trading decision.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "cftc_pump_dump",
+          "outcome": "supports",
+          "basis": "The CFTC advisory explicitly warns against purchasing tokens based on social-media tips or sudden price spikes and recommends researching claims.",
+          "limitations": "The advisory concerns virtual-currency pump-and-dump risk; it is not a universal taxonomy for every social-media post."
+        }
+      ]
+    },
+    {
+      "id": "social_coordinated_manipulation",
+      "entry_id": "social_signal_hygiene",
+      "claim": "Coordinated groups can use social media and messaging channels to hype tokens as part of pump-and-dump manipulation.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "cftc_pump_dump",
+          "outcome": "supports",
+          "basis": "The CFTC describes anonymous organizers coordinating activity through chat rooms and messaging apps and using social media to create hype and false urgency.",
+          "limitations": "The advisory describes a specific manipulation pattern; it does not quantify prevalence across all assets or platforms."
+        }
+      ]
+    },
+    {
+      "id": "social_bot_prevalence",
+      "entry_id": "social_signal_hygiene",
+      "claim": "Bots are a material source of distortion in crypto social sentiment.",
+      "status": "not_reviewed",
+      "assessments": []
+    },
+    {
+      "id": "social_paid_promotion",
+      "entry_id": "social_signal_hygiene",
+      "claim": "Paid promotions should be identified and separated from independent factual reporting.",
+      "status": "not_reviewed",
+      "assessments": []
+    },
+    {
+      "id": "backtest_multiple_trials",
+      "entry_id": "backtest_overfitting",
+      "claim": "Selecting the best result after testing many strategy configurations increases the risk that the selected backtest is overfit.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "bailey_pbo",
+          "outcome": "supports",
+          "basis": "The paper frames PBO as a risk in investment backtests and develops a method to estimate it; related author material states that more tested configurations increase overfitting probability.",
+          "limitations": "The ledger review is based on the paper abstract and publisher metadata, not a replication of the paper's empirical examples or a guarantee about any specific ATLAS experiment."
+        }
+      ]
+    },
+    {
+      "id": "backtest_cscv_method",
+      "entry_id": "backtest_overfitting",
+      "claim": "Combinatorially symmetric cross-validation (CSCV) is a proposed method for estimating probability of backtest overfitting.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "bailey_pbo",
+          "outcome": "supports",
+          "basis": "The paper abstract explicitly introduces CSCV as a numerical method for estimating probability of backtest overfitting in investment simulations.",
+          "limitations": "This confirms the paper's proposed methodology; it does not establish that CSCV is appropriate for every data-generating process or implementation."
+        }
+      ]
+    },
+    {
+      "id": "backtest_holdout_limit",
+      "entry_id": "backtest_overfitting",
+      "claim": "A conventional holdout procedure may be unreliable on its own for selecting investment strategies from backtests.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "bailey_pbo",
+          "outcome": "supports",
+          "basis": "The paper abstract explicitly states that standard techniques such as hold-out tend to be unreliable and inaccurate in the context of investment backtests.",
+          "limitations": "The source does not imply that holdout testing is useless; it motivates additional overfitting diagnostics."
+        }
+      ]
+    },
+    {
+      "id": "portfolio_risk_components",
+      "entry_id": "portfolio_risk",
+      "claim": "Portfolio construction should account for risk budgets, position sizing, factor exposures, concentration, illiquidity, volatility, drawdown, and tail-risk measures.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "cfa_portfolio",
+          "outcome": "supports",
+          "basis": "The CFA Institute reading covers risk budgeting, position sizing, factor exposures, concentration constraints, illiquidity, volatility, drawdown, VaR, and CVaR in portfolio construction.",
+          "limitations": "The source is an active-equity portfolio curriculum reading; implementation details and asset-specific behavior still require separate evidence."
+        }
+      ]
+    },
+    {
+      "id": "portfolio_var_cvar_limits",
+      "entry_id": "portfolio_risk",
+      "claim": "VaR has model and tail-risk limitations, including sensitivity to liquidity and correlation assumptions; CVaR provides average loss conditional on exceeding the VaR cutoff.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "cfa_risk_measurement",
+          "outcome": "supports",
+          "basis": "The CFA Institute market-risk reading describes VaR limitations, including underestimation of extreme events, lack of liquidity treatment, correlation sensitivity, and defines CVaR as conditional average loss beyond VaR.",
+          "limitations": "These are general market-risk concepts; the source does not calibrate a suitable VaR/CVaR model or threshold for ATLAS crypto portfolios."
+        }
+      ]
+    },
+    {
+      "id": "portfolio_correlations_stress",
+      "entry_id": "portfolio_risk",
+      "claim": "Portfolio correlations can increase during market stress, weakening diversification exactly when it is most needed.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "cfa_risk_measurement",
+          "outcome": "partial_support",
+          "basis": "The reading identifies correlation risk as a limitation of VaR and discusses hypothetical stress scenarios involving extreme co-movements across markets.",
+          "limitations": "The inspected page does not directly establish that correlations systematically increase in stress across the assets ATLAS covers. This claim needs dedicated empirical or cross-asset stress evidence."
+        }
+      ]
+    },
+    {
+      "id": "market_api_rate_limit_backoff",
+      "entry_id": "market_data_integrity",
+      "claim": "Binance clients should back off after HTTP 429 responses; repeated violations can trigger an HTTP 418 IP ban, and Retry-After indicates the required wait.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "binance_api_limits",
+          "outcome": "supports",
+          "basis": "The current Binance Spot REST API documentation explicitly requires backoff after 429, describes automatic 418 bans for repeated violations, and documents the Retry-After header.",
+          "limitations": "These exact response codes and policies are Binance Spot API-specific; other venues and Binance product families may differ."
+        }
+      ]
+    },
+    {
+      "id": "market_websocket_reconnect",
+      "entry_id": "market_data_integrity",
+      "claim": "Binance Spot WebSocket clients should handle periodic ping/pong frames and reconnect before or after the 24-hour connection lifetime.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "binance_spot_streams",
+          "outcome": "supports",
+          "basis": "The official Binance Spot WebSocket documentation specifies a 24-hour connection lifetime, server ping frames, and the required pong response behavior.",
+          "limitations": "This is Binance Spot documentation; other Binance products and other exchanges have different heartbeat and connection rules."
+        }
+      ]
+    },
+    {
+      "id": "market_timestamp_units",
+      "entry_id": "market_data_integrity",
+      "claim": "Binance Spot WebSocket timestamp fields are milliseconds by default, with an explicit option for microseconds.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "binance_spot_streams",
+          "outcome": "supports",
+          "basis": "The official stream documentation states that time and timestamp fields are milliseconds by default and documents a timeUnit option for microseconds.",
+          "limitations": "The configured unit must be preserved consistently by the client and downstream storage; this source does not validate ATLAS timestamp conversion."
+        }
+      ]
+    },
+    {
+      "id": "market_public_private_stream_boundary",
+      "entry_id": "market_data_integrity",
+      "claim": "Public market-data streams and authenticated account/user-data streams are distinct interfaces and should not be treated as interchangeable.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "binance_spot_streams",
+          "outcome": "partial_support",
+          "basis": "The Binance documentation identifies a market-data-only endpoint and explicitly states that user-data streams are not available from that endpoint.",
+          "limitations": "This supports a specific Binance endpoint boundary, not a complete cross-venue authentication or permission model."
+        }
+      ]
+    },
+    {
+      "id": "market_ohlc_integrity_controls",
+      "entry_id": "market_data_integrity",
+      "claim": "ATLAS should validate candle closure, chronological ordering, duplicates, OHLC geometry, data gaps, and freshness before using market data.",
+      "status": "not_reviewed",
+      "assessments": []
+    },
+    {
+      "id": "macro_alfred_asof_vintage",
+      "entry_id": "macro_data_vintages_and_revisions",
+      "claim": "Historical macroeconomic backtests should retrieve the data vintage that was available at the simulated decision date, rather than silently using today's revised historical series.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "fred_alfred_api",
+          "outcome": "supports",
+          "basis": "FRED/ALFRED real-time period documentation explains that historical information can be retrieved as it was known during a specified past real-time period; the observations API supports real-time parameters and vintage-date retrieval.",
+          "limitations": "The inspected documentation describes FRED/ALFRED behavior. Other statistical providers need their own vintage semantics, and ATLAS must still persist the actual retrieval vintage and release timestamp."
+        }
+      ]
+    },
+    {
+      "id": "macro_bea_gdp_vintage_sequence",
+      "entry_id": "macro_data_vintages_and_revisions",
+      "claim": "U.S. quarterly GDP is released in advance, second, and third estimates as more complete source data become available; these estimates are distinct data vintages.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "bea_gdp_methods",
+          "outcome": "supports",
+          "basis": "BEA states that the advance estimate uses incomplete or revisable source data and that second and third estimates follow as more detailed and comprehensive data become available.",
+          "limitations": "The exact publication calendar and revision process can change; a production collector should store release identifiers and timestamps rather than infer them from a generic quarterly schedule."
+        }
+      ]
+    },
+    {
+      "id": "macro_bea_advance_estimate_uncertainty",
+      "entry_id": "macro_data_vintages_and_revisions",
+      "claim": "An advance GDP estimate should be treated as provisional because it is based on incomplete or revisable source data.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "bea_gdp_methods",
+          "outcome": "supports",
+          "basis": "BEA explicitly describes advance estimates as based on source data that are incomplete or subject to further revision by the source agency.",
+          "limitations": "This is specific to the BEA GDP release process and does not quantify the expected size or direction of revisions."
+        }
+      ]
+    },
+    {
+      "id": "macro_cpi_monthly_reference_period",
+      "entry_id": "macro_policy_and_indicator_transmission",
+      "claim": "CPI observations represent price change over a month and should not be interpreted as a price measurement taken at one exact timestamp.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "bls_cpi_methods",
+          "outcome": "supports",
+          "basis": "The BLS Handbook states that prices are collected during the course of the entire month and that CPI data correspond to a month, not a specific date.",
+          "limitations": "Collection design varies across CPI components and special cases; the claim is a general interpretation of the published monthly index, not a claim that every sampled price is observed continuously."
+        }
+      ]
+    },
+    {
+      "id": "macro_cpi_coli_approximation",
+      "entry_id": "macro_policy_and_indicator_transmission",
+      "claim": "CPI is a measure of consumer price change and only approximates a cost-of-living index; it is not a complete direct measure of every change affecting the cost of maintaining a living standard.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "bls_cpi_methods",
+          "outcome": "supports",
+          "basis": "BLS describes CPI as a measure of average price change for an urban-consumer market basket and says it only approximates a cost-of-living index because some influences on living costs are not captured in market transactions.",
+          "limitations": "The source describes the U.S. CPI framework; other countries' consumer-price indices may use different populations, baskets, and methods."
+        }
+      ]
+    },
+    {
+      "id": "macro_sep_conditional_participant_projections",
+      "entry_id": "macro_policy_and_indicator_transmission",
+      "claim": "The Federal Reserve Summary of Economic Projections represents individual FOMC participants' projections under their own assumptions about appropriate monetary policy, not a single unconditional committee forecast.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "fed_sep_guide",
+          "outcome": "supports",
+          "basis": "The Fed's SEP guide states that projections are collected from each Board member and Reserve Bank president and that the tables show each participant's projections under their individual assumptions of projected appropriate monetary policy.",
+          "limitations": "The SEP is a set of participant projections and should not be interpreted as a commitment, probability distribution of outcomes, or a complete description of the FOMC reaction function."
+        }
+      ]
+    },
+    {
+      "id": "onchain_entity_clustering_mutability",
+      "entry_id": "on_chain_exchange_flows",
+      "claim": "Entity-adjusted on-chain metrics depend on provider-estimated address clusters, and historical values can be revised as clustering heuristics and address linkages improve.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "glassnode_entities_api",
+          "outcome": "supports",
+          "basis": "Glassnode defines entities as address clusters estimated through proprietary heuristics and states that entity-based series are mutable because recent historical data can be revised as clustering improves.",
+          "limitations": "This documents Glassnode's own entity methodology and does not establish that all providers use the same clustering rules or revision policy."
+        }
+      ]
+    },
+    {
+      "id": "onchain_exchange_labels_incomplete_revisable",
+      "entry_id": "on_chain_exchange_flows",
+      "claim": "Exchange balance and flow metrics are contingent on provider address labels, may not cover all exchange-held assets, can be retrospectively revised, and may be distorted temporarily by internal wallet reshuffling.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "glassnode_exchange_transparency",
+          "outcome": "supports",
+          "basis": "Glassnode describes verified disclosures, external tags, and clustering as label inputs; it states that coverage may be incomplete, balances can be lower bounds, retrospective revisions occur, and exchange address reshuffles can create misleading preliminary movements.",
+          "limitations": "The lower-bound and coverage statements are specific to the provider's disclosed exchange dataset and supported chain/asset scope; they are not universal accuracy guarantees for other providers."
+        }
+      ]
+    },
+    {
+      "id": "onchain_pit_computed_at_and_coverage",
+      "entry_id": "on_chain_exchange_flows",
+      "claim": "A point-in-time on-chain series preserves what the provider recorded at the time, but historical PIT coverage starts only when tracking began; computed_at may be absent for older points and computation time can precede API publication.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "glassnode_point_in_time",
+          "outcome": "supports",
+          "basis": "Glassnode documents immutable PIT observations, a computed_at field tracked since September 2024 and omitted for earlier PIT datapoints, a computation-to-publication delay, and metric-specific PIT coverage start dates.",
+          "limitations": "These details describe Glassnode's PIT implementation. A PIT flag from another provider must be evaluated against that provider's own snapshot, timestamp, and coverage contract."
+        }
+      ]
+    },
+    {
+      "id": "onchain_provider_time_status_confirmation_semantics",
+      "entry_id": "on_chain_exchange_flows",
+      "claim": "On-chain observations require provider-specific temporal and quality metadata: Coin Metrics documents daily UTC values for the previous 24-hour interval, min_confirmations for block-frequency data, and flash/reviewed/revised statuses for selected metrics.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "coinmetrics_asset_metrics",
+          "outcome": "supports",
+          "basis": "Coin Metrics' Asset Metrics overview states that daily network data is computed at 00:00 UTC for the preceding 24-hour interval, block-frequency responses depend on min_confirmations, and selected metrics expose flash, reviewed, and revised status fields.",
+          "limitations": "These fields and timing conventions are specific to the documented Coin Metrics endpoint and only apply to metrics that expose the relevant status or frequency options."
+        }
+      ]
+    },
+    {
+      "id": "bitcoin_confirmation_depth_confidence",
+      "entry_id": "on_chain_exchange_flows",
+      "claim": "For Bitcoin, confirmation count is a confidence measure rather than an instantaneous finality guarantee; the most recent block can be replaced, and additional confirmations increase protection against replacement.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "bitcoin_payment_processing",
+          "outcome": "supports",
+          "basis": "The Bitcoin Developer Guide explains that each additional block adds a confirmation, that the most recent block can be replaced, and that higher confirmation counts indicate greater protection against transaction replacement.",
+          "limitations": "This is Bitcoin-specific guidance. It does not prescribe a universal confirmation threshold and must not be transferred unchanged to other consensus protocols."
+        }
+      ]
+    },
+    {
+      "id": "crosschain_utxo_vs_account_state",
+      "entry_id": "cross_chain_metric_semantics",
+      "claim": "Bitcoin UTXO balances are aggregates of discrete unspent outputs, whereas Ethereum exposes account state with externally-owned and contract accounts; an address-count or balance metric therefore does not have identical structural meaning across these models.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "bitcoin_utxo_transactions",
+          "outcome": "supports",
+          "basis": "Bitcoin's developer guide defines transaction inputs as spending prior outputs and outputs as UTXOs until later spent; wallet balances aggregate one or more UTXOs.",
+          "limitations": "Describes Bitcoin transaction semantics; does not define every UTXO-family chain."
+        },
+        {
+          "source_id": "ethereum_account_model",
+          "outcome": "supports",
+          "basis": "Ethereum documentation distinguishes externally-owned accounts from contract accounts and describes balance, nonce, code hash, and storage as account-state fields.",
+          "limitations": "Ethereum-specific account model; other account-based chains can differ."
+        }
+      ]
+    },
+    {
+      "id": "crosschain_solana_program_account_semantics",
+      "entry_id": "cross_chain_metric_semantics",
+      "claim": "On Solana, an account is a general state container identified by an address and owned by a program; program-derived addresses need not correspond to a human-controlled wallet, so raw account counts cannot be interpreted as wallet or user counts.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "solana_account_structure",
+          "outcome": "supports",
+          "basis": "Solana documentation states that addresses may be public keys or program-derived addresses and that each account includes lamports, data, owner, executable, and rent_epoch fields.",
+          "limitations": "Solana-specific account model; the inference about user counts is a measurement caution, not a provider metric definition."
+        }
+      ]
+    },
+    {
+      "id": "crosschain_active_addresses_not_users",
+      "entry_id": "cross_chain_metric_semantics",
+      "claim": "Active-address counts are activity proxies, not unique-human or customer counts; addresses can be controlled by one actor or many actors, and cheap address creation or transactions can make counts trivially inflated.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "coinmetrics_active_weekly_addresses",
+          "outcome": "supports",
+          "basis": "Coin Metrics explicitly warns that an address does not necessarily represent an individual and that cheap/free address creation and transactions can make active-address counts trivially forged.",
+          "limitations": "Coin Metrics' interpretation of its own address metric; does not quantify the degree of distortion for each asset."
+        }
+      ]
+    },
+    {
+      "id": "crosschain_active_address_provider_definition_drift",
+      "entry_id": "cross_chain_metric_semantics",
+      "claim": "Active-address metrics from different providers are not automatically comparable: Glassnode's basic metric counts addresses in successful transactions and offers a separate contract-call-inclusive metric, while Coin Metrics' weekly metric includes a broader set of ledger changes and, for ETH, can count addresses involved in failed transactions.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "glassnode_active_addresses",
+          "outcome": "supports",
+          "basis": "Glassnode defines active addresses using successful transactions and separately documents a metric that includes smart-contract calls.",
+          "limitations": "Applies to the documented Glassnode metrics and selected networks; metric-specific exclusions still need inspection."
+        },
+        {
+          "source_id": "coinmetrics_active_weekly_addresses",
+          "outcome": "supports",
+          "basis": "Coin Metrics includes protocol-dependent ledger changes such as staking, mining rewards, voting, account creation, and documents ETH treatment of failed transactions and zero-value/self transfers.",
+          "limitations": "The cited claim is specific to AdrAct7dCnt and its documented asset-specific behavior."
+        }
+      ]
+    },
+    {
+      "id": "crosschain_circulating_supply_not_raw_total_supply",
+      "entry_id": "cross_chain_metric_semantics",
+      "claim": "A provider's circulating-supply figure may be a methodology-derived estimate rather than a raw on-chain total-supply field; CoinGecko uses token-team information and verification, and for smart-contract tokens may deduct balances at team-supplied locked addresses from total supply.",
+      "status": "reviewed",
+      "assessments": [
+        {
+          "source_id": "coingecko_supply_methodology",
+          "outcome": "supports",
+          "basis": "CoinGecko documents token-team supplied circulating-supply information, verification, locked-token deductions for smart-contract tokens, and use of circulating supply in market-cap calculation.",
+          "limitations": "Describes CoinGecko's methodology; definitions and treatment of locked, vested, treasury, bridged, or inaccessible supply differ across providers and assets."
+        }
+      ]
+    }
+  ]
+}

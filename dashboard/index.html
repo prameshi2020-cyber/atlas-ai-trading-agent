@@ -1,0 +1,997 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>ATLAS · Operations</title>
+  <style>
+    :root{font-family:Inter,Segoe UI,system-ui,sans-serif;color:#e8edf5;background:#0a0e17;font-synthesis:none}
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 12% 0%,#17243a 0,transparent 42%),#0a0e17}
+    main{max-width:1180px;margin:0 auto;padding:34px 22px 56px}
+    header{display:flex;justify-content:space-between;align-items:center;gap:18px;margin-bottom:26px}
+    .eyebrow{color:#8da2c0;font-size:12px;letter-spacing:.18em;text-transform:uppercase}
+    h1{font-size:clamp(25px,4vw,36px);margin:7px 0 0;letter-spacing:-.04em}
+    h2{font-size:16px;margin:0}
+    .live{display:flex;align-items:center;gap:9px;color:#aab8ca;font-size:13px}
+    .dot{width:9px;height:9px;border-radius:50%;background:#68758a}
+    .dot.ok{background:#35d49a;box-shadow:0 0 14px #35d49a88}
+    .dot.bad{background:#ff657a;box-shadow:0 0 14px #ff657a88}
+    .hero{border:1px solid #25334a;background:linear-gradient(130deg,#141f31,#101724);border-radius:18px;padding:22px 24px;display:flex;justify-content:space-between;align-items:center;gap:18px;margin-bottom:16px}
+    .status-label{color:#8da2c0;font-size:12px;text-transform:uppercase;letter-spacing:.14em}
+    .status{font-size:29px;font-weight:750;margin-top:8px;letter-spacing:.02em}
+    .meta{color:#9eacc0;font-size:12px;margin-top:8px;line-height:1.6}
+    .pill{border:1px solid #31425d;border-radius:999px;padding:8px 13px;color:#b9c9de;font-size:12px;white-space:nowrap}
+    .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}
+    .card{border:1px solid #202d42;background:#101725;border-radius:16px;padding:19px;min-width:0;margin-bottom:15px}
+    .card-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px}
+    .feed-status{font-size:11px;font-weight:700;letter-spacing:.08em;border-radius:6px;padding:6px 8px;background:#263348;color:#c4d2e5}
+    .feed-status.HEALTHY{background:#10372e;color:#6ce4b5}
+    .feed-status.PARTIAL{background:#3a2d17;color:#ffd27b}
+    .feed-status.FAILED{background:#421e2a;color:#ff9baa}
+    .feed-status.STALE{background:#3a2d17;color:#ffd27b}
+    .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+    .metric{background:#0b111d;border:1px solid #1d2a3e;border-radius:10px;padding:11px}
+    .metric b{display:block;font-size:21px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+    .metric span{display:block;color:#8092ac;font-size:11px;margin-top:5px}
+    .symbols{margin-top:14px;color:#a9b8cb;font-size:12px;line-height:1.8;overflow-wrap:anywhere}
+    .errors{margin-top:10px;color:#ff9baa;font-size:12px;line-height:1.7;overflow-wrap:anywhere}
+    .empty{color:#8191a8;font-size:13px}
+    .controls{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+    select{background:#0b111d;border:1px solid #2a3a52;color:#e2eaf5;padding:9px 12px;border-radius:9px;font:inherit;font-size:12px;min-width:112px}
+    button{background:#20324a;border:1px solid #344d6e;color:#dce8f8;padding:9px 13px;border-radius:9px;font:inherit;font-size:12px;cursor:pointer}
+    button:hover{background:#2b4260}
+    .chart-wrap{height:310px;position:relative;width:100%}
+    canvas{display:block;width:100%;height:100%}
+    .chart-meta{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;color:#8192a9;font-size:11px;margin-top:9px}
+    .portfolio-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:16px}
+    .position-table{width:100%;border-collapse:collapse;font-size:12px}
+    .position-table th,.position-table td{text-align:right;padding:11px 8px;border-bottom:1px solid #202d42;white-space:nowrap}
+    .position-table th:first-child,.position-table td:first-child{text-align:left}
+    .position-table th{color:#8192a9;font-weight:500}
+    .position-table td{color:#dce5f1;font-variant-numeric:tabular-nums}
+    .positive{color:#6ce4b5!important}.negative{color:#ff9baa!important}
+    .table-scroll{overflow-x:auto}
+    footer{margin-top:8px;color:#6f819b;font-size:11px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+    @media(max-width:720px){main{padding:23px 13px}.hero{align-items:flex-start;flex-direction:column}.grid{grid-template-columns:1fr}.chart-wrap{height:250px}.portfolio-metrics{grid-template-columns:1fr 1fr}.portfolio-metrics .metric:last-child{grid-column:span 2}}
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div><div class="eyebrow">ATLAS / Operations</div><h1>Market Monitor</h1></div>
+    <div class="live"><span class="dot" id="connectionDot"></span><span id="connectionText">Connecting…</span></div>
+  </header>
+
+  <section class="hero">
+    <div><div class="status-label">Latest collection status</div><div class="status" id="overallStatus">WAITING</div><div class="meta" id="updatedAt">Waiting for the first collector cycle.</div></div>
+    <div class="pill" id="timeframeBadge">Timeframe · —</div>
+  </section>
+
+  <section class="card" id="marketFeedCard">
+    <div class="card-head"><h2>Continuous OHLCV Feed</h2><span class="feed-status" id="marketFeedStatus">WAITING</span></div>
+    <div class="metrics">
+      <div class="metric"><b id="marketFeedHealthy">—</b><span>Fresh symbol/timeframe pairs</span></div>
+      <div class="metric"><b id="marketFeedCandles">—</b><span>Stored closed candles</span></div>
+      <div class="metric"><b id="marketFeedErrors">—</b><span>Current feed errors</span></div>
+    </div>
+    <div class="chart-meta"><span id="marketFeedUpdated">Waiting for the isolated public market feed.</span><span>Gate.io primary · Binance.US fallback · Public endpoints only</span></div>
+    <div class="symbols" id="marketFeedPairs">No feed snapshot yet.</div>
+    <div class="errors" id="marketFeedWarnings"></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Market Watch</h2><span class="feed-status" id="marketWatchStatus">LOADING</span></div>
+    <div class="table-scroll">
+      <table class="position-table">
+        <thead><tr><th>Symbol</th><th>Last price</th><th>24h change</th><th>24h high</th><th>24h low</th><th>24h volume*</th><th>Updated</th></tr></thead>
+        <tbody id="marketWatchBody"><tr><td colspan="7" class="empty">Loading stored ticker data…</td></tr></tbody>
+      </table>
+    </div>
+    <div class="chart-meta"><span>* Volume is shown in the provider's base-asset units.</span><span>Local database snapshot · no live request</span></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Price chart · OHLC</h2>
+      <div class="controls">
+        <select id="symbolSelect" aria-label="Market symbol"><option value="">Loading symbols…</option></select>
+        <select id="chartTimeframe" aria-label="Chart timeframe">
+          <option>1m</option><option>5m</option><option>15m</option><option>30m</option><option>1h</option><option>4h</option><option>1d</option>
+        </select>
+        <button id="refreshChart" type="button">Refresh</button>
+      </div>
+    </div>
+    <div class="chart-wrap"><canvas id="priceChart" aria-label="OHLC candlestick chart"></canvas></div>
+    <div class="chart-meta"><span id="chartInfo">Loading locally stored candles…</span><span id="chartLastPrice">—</span></div>
+  </section>
+
+  <section class="card" id="marketRegimeCard">
+    <div class="card-head"><h2>Market Regime Engine</h2><span class="feed-status" id="regimeStatus">LOADING</span></div>
+    <div class="chart-meta"><span id="regimeUpdated">Waiting for candle analysis.</span><span>Explainable context · Read-only</span></div>
+    <div class="metrics">
+      <div class="metric"><b id="regimeTrend">—</b><span>Trend direction</span></div>
+      <div class="metric"><b id="regimeVolatility">—</b><span>Volatility state</span></div>
+      <div class="metric"><b id="regimeLiquidity">—</b><span>Volume / liquidity proxy</span></div>
+      <div class="metric"><b id="regimePositioning">—</b><span>Derivatives positioning</span></div>
+      <div class="metric"><b id="regimeLiquidations">—</b><span>Liquidation activity</span></div>
+      <div class="metric"><b id="regimeConfidence">—</b><span>Heuristic confidence</span></div>
+    </div>
+    <div class="chart-meta" id="regimeMetrics">Metrics unavailable.</div>
+    <div class="symbols" id="regimeReasons">No regime assessment yet.</div>
+    <div class="errors" id="regimeWarnings"></div>
+    <div class="chart-meta"><span>Requires at least 60 valid candles. Thresholds are transparent heuristics, not calibrated probabilities.</span><span>No trade instruction or execution authority.</span></div>
+  </section>
+
+  <section class="card" id="regimeBacktestCard">
+    <div class="card-head"><h2>Historical Regime Backtest</h2><span class="feed-status" id="regimeBacktestStatus">WAITING</span></div>
+    <div class="metrics">
+      <div class="metric"><b id="regimeBacktestPairs">—</b><span>Completed symbol/timeframe tests</span></div>
+      <div class="metric"><b id="regimeBacktestGenerated">—</b><span>Report age</span></div>
+      <div class="metric"><b id="regimeBacktestFailed">—</b><span>Failed / insufficient</span></div>
+    </div>
+    <div class="chart-meta"><span id="regimeBacktestSource">Waiting for the first historical report.</span><span>70/30 holdout + 3-fold expanding OOS · Read-only research</span></div>
+    <div class="table-scroll"><table class="position-table">
+      <thead><tr><th>Asset</th><th>TF</th><th>Closed bars</th><th>Baseline trades</th><th>Baseline OOS return</th><th>Baseline OOS DD</th><th>Regime trades</th><th>Regime OOS return</th><th>Regime OOS DD</th><th>Data quality</th><th>WF return wins</th><th>WF median return</th><th>WF median DD</th></tr></thead>
+      <tbody id="regimeBacktestBody"><tr><td colspan="13" class="empty">Run the offline feed backtest to populate this comparison.</td></tr></tbody>
+    </table></div>
+    <div class="errors" id="regimeBacktestWarnings">No backtest report available yet. Generate it with python -m app.analysis.feed_regime_backtest.</div>
+    <div class="chart-meta"><span>70/30 holdout is primary; three-fold OOS stability is secondary; full-history figures are exploratory. Small samples are not statistically reliable.</span><span>No live trading, risk changes, or order routing.</span></div>
+  </section>
+
+  <section class="card" id="portfolioSimulatorCard">
+    <div class="card-head"><h2>Concurrent Portfolio Simulator</h2><span class="feed-status" id="portfolioSimStatus">WAITING</span></div>
+    <div class="metrics">
+      <div class="metric"><b id="portfolioSimReturn">—</b><span>Net portfolio return</span></div>
+      <div class="metric"><b id="portfolioSimDrawdown">—</b><span>Maximum drawdown</span></div>
+      <div class="metric"><b id="portfolioSimTrades">—</b><span>Closed trades</span></div>
+      <div class="metric"><b id="portfolioSimSharpe">—</b><span>Sharpe ratio</span></div>
+      <div class="metric"><b id="portfolioSimOos">—</b><span>Median walk-forward OOS return</span></div>
+      <div class="metric"><b id="portfolioSimFees">—</b><span>Total modeled fees</span></div>
+      <div class="metric"><b id="portfolioSimFunding">—</b><span>Net funding paid / received</span></div>
+    </div>
+    <div class="chart-meta"><span id="portfolioSimUpdated">No portfolio simulation report generated.</span><span>Concurrent positions · Risk sizing · Funding-aware research</span></div>
+    <div class="chart-meta"><span id="portfolioReadinessStatus" class="feed-status">WAITING</span><span id="portfolioReadinessSummary">Readiness gate has not loaded.</span></div>
+    <div class="table-scroll"><table class="position-table"><thead><tr><th>Readiness criterion</th><th>Result</th></tr></thead><tbody id="portfolioReadinessBody"><tr><td colspan="2" class="empty">Loading readiness checks…</td></tr></tbody></table></div>
+    <div class="errors" id="portfolioCorrelationSummary">Correlation diagnostics unavailable.</div>
+    <h3>Correlation-aware sizing experiment · research only</h3>
+    <div class="metrics">
+      <div class="metric"><b id="portfolioCorrReturn">—</b><span>Experiment full-sample return</span></div>
+      <div class="metric"><b id="portfolioCorrDrawdown">—</b><span>Experiment maximum drawdown</span></div>
+      <div class="metric"><b id="portfolioCorrOos">—</b><span>Experiment median OOS return</span></div>
+    </div>
+    <div class="chart-meta"><span id="portfolioCorrSummary">Comparison not available.</span><span>Baseline remains primary; no execution authority.</span></div>
+    <div class="table-scroll"><table class="position-table">
+      <thead><tr><th>Stress scenario</th><th>Net return</th><th>Max DD</th><th>Trades</th><th>Profit factor</th></tr></thead>
+      <tbody id="portfolioSimStressBody"><tr><td colspan="5" class="empty">Run the portfolio simulator to populate stress results.</td></tr></tbody>
+    </table></div>
+    <div class="errors" id="portfolioSimWarnings">No report available. Run python -m app.analysis.portfolio_simulator.</div>
+    <div class="chart-meta"><span>Daily-loss and drawdown guards stop new entries; they do not forcibly close existing positions.</span><span>No live or paper orders are created.</span></div>
+  </section>
+
+  <section class="card" id="tradeDiagnosticsCard">
+    <div class="card-head"><h2>Walk-forward Trade Diagnostics</h2><span class="feed-status" id="tradeDiagnosticsStatus">WAITING</span></div>
+    <div class="metrics">
+      <div class="metric"><b id="tradeDiagnosticsCount">—</b><span>Out-of-sample trades</span></div>
+      <div class="metric"><b id="tradeDiagnosticsGross">—</b><span>Gross PnL · USD</span></div>
+      <div class="metric"><b id="tradeDiagnosticsFees">—</b><span>Fees · USD</span></div>
+      <div class="metric"><b id="tradeDiagnosticsNet">—</b><span>Net PnL · USD</span></div>
+      <div class="metric"><b id="tradeDiagnosticsFunding">—</b><span>Funding paid · USD</span></div>
+      <div class="metric"><b id="tradeDiagnosticsMedian">—</b><span>Baseline median OOS return</span></div>
+      <div class="metric"><b id="tradeDiagnosticsBreakEven">—</b><span>Actual win rate / net break-even</span></div>
+    </div>
+    <h3>Attribution by asset</h3>
+    <div class="table-scroll"><table class="position-table"><thead><tr><th>Symbol</th><th>Trades</th><th>Win rate</th><th>Net PnL</th><th>Profit factor</th></tr></thead><tbody id="tradeDiagnosticsSymbolBody"><tr><td colspan="5" class="empty">Loading trade attribution…</td></tr></tbody></table></div>
+    <h3>Exit reasons</h3>
+    <div class="table-scroll"><table class="position-table"><thead><tr><th>Exit</th><th>Trades</th><th>Win rate</th><th>Net PnL</th><th>Fees</th></tr></thead><tbody id="tradeDiagnosticsExitBody"><tr><td colspan="5" class="empty">Loading exit attribution…</td></tr></tbody></table></div>
+    <h3>Signal score by direction</h3>
+    <div class="table-scroll"><table class="position-table"><thead><tr><th>Signal</th><th>Trades</th><th>Win rate</th><th>Net PnL</th><th>Profit factor</th></tr></thead><tbody id="tradeDiagnosticsScoreBody"><tr><td colspan="5" class="empty">Loading signal-score attribution…</td></tr></tbody></table></div>
+    <h3>Research-only filter comparison</h3>
+    <div class="table-scroll"><table class="position-table"><thead><tr><th>Variant</th><th>Full return</th><th>Full max DD</th><th>Median OOS return</th><th>Positive folds</th><th>OOS trades</th></tr></thead><tbody id="entryFilterExperimentBody"><tr><td colspan="6" class="empty">Loading filter experiments…</td></tr></tbody></table></div>
+    <h3>Exit policy sensitivity · ATR multiples</h3>
+    <div class="table-scroll"><table class="position-table"><thead><tr><th>Profile</th><th>Stop / Target</th><th>Full return</th><th>Median OOS return</th><th>Median OOS DD</th><th>Positive folds</th></tr></thead><tbody id="exitPolicyExperimentBody"><tr><td colspan="6" class="empty">Loading exit policy experiments…</td></tr></tbody></table></div>
+    <h3>Signal forward-return event study</h3>
+    <div class="table-scroll"><table class="position-table"><thead><tr><th>Horizon</th><th>Variant</th><th>Events</th><th>Non-overlap</th><th>Win rate</th><th>Mean net</th><th>Median net</th><th>Profit factor</th></tr></thead><tbody id="signalForwardSummaryBody"><tr><td colspan="8" class="empty">Loading forward-return research.</td></tr></tbody></table></div>
+    <h3>Rolling OOS stability · five chronological folds</h3>
+    <div class="table-scroll"><table class="position-table"><thead><tr><th>Horizon</th><th>Variant</th><th>Fold</th><th>Events</th><th>Non-overlap</th><th>Non-overlap mean net</th><th>BUY mean net</th><th>SELL mean net</th></tr></thead><tbody id="signalForwardRollingBody"><tr><td colspan="8" class="empty">Loading rolling OOS validation.</td></tr></tbody></table></div>
+    <h3>Transaction-cost sensitivity · rolling OOS</h3>
+    <div class="table-scroll"><table class="position-table"><thead><tr><th>Horizon</th><th>Variant</th><th>Cost case</th><th>Non-overlap events</th><th>Mean net</th><th>Win rate</th><th>PF</th><th>Positive folds</th></tr></thead><tbody id="signalCostSensitivityBody"><tr><td colspan="8" class="empty">Loading cost stress test.</td></tr></tbody></table></div>
+    <h3>Forward-return by asset</h3>
+    <div class="table-scroll"><table class="position-table"><thead><tr><th>Symbol</th><th>Horizon</th><th>Raw mean net</th><th>Regime-gated mean net</th><th>Raw events</th><th>Gated events</th></tr></thead><tbody id="signalForwardSymbolBody"><tr><td colspan="6" class="empty">Loading per-asset research.</td></tr></tbody></table></div>
+    <div class="errors" id="signalForwardWarnings">Exploratory event study only; overlapping observations are not independent.</div>
+    <div class="errors" id="tradeDiagnosticsWarnings">No diagnostics report available yet. Run the research-only diagnostic scripts.</div>
+    <div class="chart-meta"><span>Attribution is descriptive, not causal. Filters are exploratory and not selected for deployment.</span><span>No strategy or execution settings changed.</span></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Paper portfolio</h2><span class="feed-status" id="portfolioStatus">LOADING</span></div>
+    <div class="portfolio-metrics">
+      <div class="metric"><b id="paperCash">—</b><span>Cash</span></div>
+      <div class="metric"><b id="paperEquity">—</b><span id="paperEquityLabel">Marked equity</span></div>
+      <div class="metric"><b id="paperPositions">—</b><span>Open positions</span></div>
+    </div>
+    <div class="table-scroll">
+      <table class="position-table">
+        <thead><tr><th>Symbol</th><th>Quantity</th><th>Mark price</th><th>Market value</th></tr></thead>
+        <tbody id="positionsBody"><tr><td colspan="4" class="empty">Loading portfolio…</td></tr></tbody>
+      </table>
+    </div>
+    <div class="errors" id="portfolioNote"></div>
+  </section>
+
+  <section class="grid">
+    <article class="card">
+      <div class="card-head"><h2>Ticker feed</h2><span class="feed-status" id="tickerStatus">—</span></div>
+      <div class="metrics">
+        <div class="metric"><b id="tickerSaved">—</b><span>Saved / requested</span></div>
+        <div class="metric"><b id="tickerMissing">—</b><span>Missing</span></div>
+        <div class="metric"><b id="tickerErrors">—</b><span>Errors</span></div>
+      </div>
+      <div class="symbols" id="tickerSymbols">No feed data yet.</div>
+      <div class="errors" id="tickerErrorDetails"></div>
+    </article>
+    <article class="card">
+      <div class="card-head"><h2>Candle feed</h2><span class="feed-status" id="candleStatus">—</span></div>
+      <div class="metrics">
+        <div class="metric"><b id="candleSaved">—</b><span>Saved / requested</span></div>
+        <div class="metric"><b id="candleMissing">—</b><span>Missing</span></div>
+        <div class="metric"><b id="candleErrors">—</b><span>Errors</span></div>
+      </div>
+      <div class="symbols" id="candleSymbols">No feed data yet.</div>
+      <div class="errors" id="candleErrorDetails"></div>
+    </article>
+  </section>
+
+  <section class="card" id="riskStrategyCard">
+    <div class="card-head"><h2>Risk &amp; Strategy Intelligence</h2><span class="feed-status" id="riskStrategyStatus">LOADING</span></div>
+    <div class="metrics">
+      <div class="metric"><b id="riskDrawdown">—</b><span>Drawdown from stored peak</span></div>
+      <div class="metric"><b id="riskDailyPnl">—</b><span>Recorded daily PnL %</span></div>
+      <div class="metric"><b id="riskHalt">—</b><span>Risk halt state</span></div>
+      <div class="metric"><b id="riskPositions">—</b><span>Open positions / risk counter</span></div>
+      <div class="metric"><b id="riskWinRate">—</b><span>Last 30 journal trades · win rate</span></div>
+      <div class="metric"><b id="riskLosingStreak">—</b><span>Current losing streak</span></div>
+      <div class="metric"><b id="riskJournalPnl">—</b><span>Recorded PnL · last 30</span></div>
+      <div class="metric"><b id="riskJournalFees">—</b><span>Recorded fees · last 30</span></div>
+    </div>
+    <div class="errors" id="riskStrategyWarnings"></div>
+    <div class="chart-meta"><span id="riskStrategyUpdated">Risk state timestamp unavailable.</span><span id="riskThresholds">Configured limits · —</span></div>
+    <h3>Open paper positions</h3>
+    <div class="table-scroll"><table class="position-table"><thead><tr><th>Symbol</th><th>Side</th><th>Quantity</th><th>Entry</th><th>Stop</th></tr></thead><tbody id="riskPositionsBody"><tr><td colspan="5" class="empty">Loading…</td></tr></tbody></table></div>
+    <h3>Recent closed trades</h3>
+    <div class="table-scroll"><table class="position-table"><thead><tr><th>Time</th><th>Symbol</th><th>Side</th><th>Recorded PnL</th><th>Fee</th><th>Exit</th></tr></thead><tbody id="riskTradesBody"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody></table></div>
+    <h3>Recent strategy intents</h3>
+    <div class="chart-meta" id="intentCounts">No intent history.</div>
+    <div class="table-scroll"><table class="position-table"><thead><tr><th>Created</th><th>Symbol</th><th>Side</th><th>Status</th><th>Reason</th></tr></thead><tbody id="riskIntentsBody"><tr><td colspan="5" class="empty">Loading…</td></tr></tbody></table></div>
+    <div class="chart-meta"><span>Read-only diagnostic · No risk limits or strategy behavior changed.</span><span>Historical journal values are not live performance.</span></div>
+  </section>
+
+
+  <section class="card" id="derivativesCard">
+    <div class="card-head"><h2>Crypto Derivatives Intelligence</h2><span class="feed-status" id="derivativesStatus">WAITING</span></div>
+    <div class="chart-meta"><span id="derivativesUpdated">No derivatives snapshot collected.</span><span>Gate.io public futures · Read-only</span></div>
+    <div class="errors" id="derivativesWarnings">Run python -m app.market.derivatives from the E:\ATLAS project root to collect public market data. Collection is manual and read-only.</div>
+    <div class="table-scroll"><table class="position-table">
+      <thead><tr><th>Symbol</th><th>Mark</th><th>Mark-index bps</th><th>Funding</th><th>Open Interest USD</th><th>OI Δ%</th><th>Spread bps</th><th>Book imbalance</th><th>Long liq USD</th><th>Short liq USD</th><th>L/S ratios · T/A/TP/TA</th><th>Quality</th><th>Interpretation</th></tr></thead>
+      <tbody id="derivativesBody"><tr><td colspan="11" class="empty">Waiting for a derivatives snapshot.</td></tr></tbody>
+    </table></div>
+    <div class="chart-meta"><span>Funding is a fraction per funding interval. OI is a leverage proxy, not directional intent.</span><span>Visible order-book depth can be cancelled; not a trade signal.</span></div>
+  </section>
+
+  <section class="card" id="crossExchangeCard">
+    <div class="card-head"><h2>Multi-Exchange Market Consensus</h2><span class="feed-status" id="crossExchangeStatus">WAITING</span></div>
+    <div class="chart-meta"><span id="crossExchangeUpdated">No cross-exchange snapshot.</span><span>Gate.io · Binance · Bybit · OKX · Public data only</span></div>
+    <div class="errors" id="crossExchangeWarnings">Run python -m app.market.cross_exchange to collect public venue comparisons.</div>
+    <div class="table-scroll"><table class="position-table">
+      <thead><tr><th>Asset</th><th>Venues</th><th>Median mark / last reference</th><th>Max price deviation</th><th>Raw funding min / max</th><th>Reported OI USD sum*</th></tr></thead>
+      <tbody id="crossExchangeBody"><tr><td colspan="6" class="empty">Waiting for cross-exchange data.</td></tr></tbody>
+    </table></div>
+    <div class="table-scroll"><table class="position-table">
+      <thead><tr><th>Asset</th><th>Exchange</th><th>Last / Mark</th><th>Funding rate</th><th>Open interest USD</th><th>24h volume USD</th><th>Source time</th></tr></thead>
+      <tbody id="crossExchangeVenuesBody"><tr><td colspan="7" class="empty">Waiting for venue details.</td></tr></tbody>
+    </table></div>
+    <div class="chart-meta"><span>* OI sum is venue-reported, not deduplicated. Raw funding ranges are not normalized across venue intervals or methodologies.</span><span>Price dispersion is a cross-venue sanity check, not an arbitrage instruction.</span></div>
+  </section>
+
+  <section class="card" id="signalAdvisoryCard">
+    <div class="card-head"><h2>Signal Advisory &amp; Promotion Gate</h2><span class="feed-status" id="signalAdvisoryStatus">LOADING</span></div>
+    <div class="metrics">
+      <div class="metric"><b id="signalAdvisoryQualityTier">—</b><span>Signal quality tier</span></div>
+      <div class="metric"><b id="signalAdvisoryPromotionChecks">—</b><span>Promotion checks passed</span></div>
+      <div class="metric"><b id="signalAdvisoryPromotionStatus">—</b><span>Promotion gate verdict</span></div>
+      <div class="metric"><b id="signalAdvisoryHypotheses">—</b><span>Validated holdout hypotheses</span></div>
+      <div class="metric"><b id="signalAdvisoryHoldoutGrossNet">—</b><span>Holdout gross / net mean</span></div>
+      <div class="metric"><b id="signalAdvisoryWarningCodes">—</b><span>Risk warning codes</span></div>
+    </div>
+    <div class="chart-meta"><span id="signalAdvisoryUpdated">Waiting for Phase B/C signal advisory diagnostics.</span><span>Advisory-only · Paper review gate · Execution disabled</span></div>
+    <div class="table-scroll"><table class="position-table"><thead><tr><th>Promotion criterion</th><th>Result</th></tr></thead><tbody id="signalAdvisoryChecksBody"><tr><td colspan="2" class="empty">Loading promotion checks…</td></tr></tbody></table></div>
+    <div class="errors" id="signalAdvisoryWarnings"></div>
+    <div class="chart-meta"><span>Phase B/C OOS diagnostics are descriptive OHLCV proxies, not live trading permissions.</span><span>live_trading_authorized=false · execution_enabled=false</span></div>
+  </section>
+
+  <section class="card" id="researchStatusCard">
+    <div class="card-head"><h2>Research Pipeline &amp; Model Validation</h2><span class="feed-status" id="researchStatus">LOADING</span></div>
+    <div class="metrics">
+      <div class="metric"><b id="researchAge">—</b><span>Report age</span></div>
+      <div class="metric"><b id="researchApproved">—</b><span>Assets with an approved candidate</span></div>
+      <div class="metric"><b id="researchNews">—</b><span>News items evaluated</span></div>
+    </div>
+    <div class="chart-meta"><span id="researchGenerated">Latest offline research timestamp unavailable.</span><span id="researchPosture">Portfolio posture · —</span></div>
+    <div class="errors" id="researchWarnings"></div>
+    <div class="table-scroll"><table class="position-table"><thead><tr><th>Asset</th><th>Candidate</th><th>OOS return</th><th>OOS Sharpe</th><th>OOS max DD</th><th>MC ruin</th><th>Data quality</th></tr></thead><tbody id="researchAssetsBody"><tr><td colspan="7" class="empty">Loading latest research report…</td></tr></tbody></table></div>
+    <div class="chart-meta"><span>All candidate approvals are historical research results, not live permissions.</span><span>Reports older than 24 hours are marked STALE.</span></div>
+  </section>
+
+  <section class="card" id="knowledgeCard">
+    <div class="card-head"><h2>ATLAS Research Knowledge</h2><span class="feed-status HEALTHY">CURATED LIBRARY</span></div>
+    <div class="controls"><input id="knowledgeQuery" type="search" placeholder="Search: drawdown, funding, order book, overfitting…" aria-label="Search trading knowledge" style="flex:1;min-width:220px;background:#0b111d;border:1px solid #2a3a52;color:#e2eaf5;padding:10px 12px;border-radius:9px;font:inherit;font-size:12px"><button id="knowledgeSearch" type="button">Search library</button></div>
+    <div class="chart-meta"><span>Curated principles from research, professional education, exchange documentation, and book references.</span><span>Social posts are treated as unverified leads, never direct signals.</span></div>
+    <div id="knowledgeResults"><p class="empty">Search the knowledge library to retrieve sourced research notes.</p></div>
+  </section>
+
+  <footer><span>Read-only · Paper account only · No order or execution controls</span><span>Auto-refresh every 15 seconds</span></footer>
+</main>
+<script>
+  const byId = id => document.getElementById(id);
+  const text = (id, value) => { byId(id).textContent = value; };
+  const safeList = value => Array.isArray(value) ? value : [];
+  const money = value => value !== null && value !== undefined && Number.isFinite(Number(value)) ? Number(value).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : "—";
+  const price = value => value !== null && value !== undefined && Number.isFinite(Number(value)) ? Number(value).toLocaleString(undefined,{maximumFractionDigits:8}) : "—";
+  const ageLabel = value => { if(value===null||value===undefined||!Number.isFinite(Number(value))) return "age unknown"; const seconds=Math.max(0,Number(value)); if(seconds<60)return Math.round(seconds)+"s ago"; if(seconds<3600)return Math.round(seconds/60)+"m ago"; if(seconds<86400)return Math.round(seconds/3600)+"h ago"; return Math.round(seconds/86400)+"d ago"; };
+  let chartRows = [];
+
+  function renderFeed(prefix, feed) {
+    if (!feed) return;
+    const requested = safeList(feed.requested_symbols);
+    const saved = safeList(feed.saved_symbols);
+    const missing = safeList(feed.missing_symbols);
+    const fetchErrors = feed.fetch_errors && typeof feed.fetch_errors === "object" ? feed.fetch_errors : {};
+    const saveErrors = feed.save_errors && typeof feed.save_errors === "object" ? feed.save_errors : {};
+    const errorCount = Object.keys(fetchErrors).length + Object.keys(saveErrors).length + (feed.provider_error ? 1 : 0);
+    text(prefix + "Status", feed.status || "UNKNOWN");
+    byId(prefix + "Status").className = "feed-status " + (feed.status || "");
+    text(prefix + "Saved", saved.length + " / " + requested.length);
+    text(prefix + "Missing", missing.length);
+    text(prefix + "Errors", errorCount);
+    const received = safeList(feed.received_symbols);
+    text(prefix + "Symbols", "Received: " + (received.join(", ") || "none") + " · Missing: " + (missing.join(", ") || "none"));
+    const details = [];
+    if (feed.provider_error) details.push("Provider: " + feed.provider_error);
+    for (const [symbol, error] of Object.entries(fetchErrors)) details.push(symbol + ": " + error);
+    for (const [symbol, error] of Object.entries(saveErrors)) details.push(symbol + " save: " + error);
+    text(prefix + "ErrorDetails", details.join(" · "));
+  }
+
+  function drawChart(rows) {
+    const canvas = byId("priceChart");
+    const rect = canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+    canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+    const ctx = canvas.getContext("2d");
+    ctx.scale(dpr,dpr);
+    const width = rect.width, height = rect.height;
+    ctx.clearRect(0,0,width,height);
+    if (!rows.length) {
+      ctx.fillStyle = "#8192a9"; ctx.font = "13px Segoe UI"; ctx.textAlign = "center";
+      ctx.fillText("No saved candles for this symbol / timeframe.",width/2,height/2);
+      return;
+    }
+    const pad = {left:12,right:72,top:14,bottom:25};
+    const plotW = width-pad.left-pad.right, plotH = height-pad.top-pad.bottom;
+    const values = rows.flatMap(r=>[r.high,r.low]).filter(Number.isFinite);
+    let min = Math.min(...values), max = Math.max(...values);
+    if (min===max) { min*=.999; max*=1.001; }
+    const gap = (max-min)*.08; min-=gap; max+=gap;
+    const y = v => pad.top+(max-v)/(max-min)*plotH;
+    const slot = plotW/rows.length;
+    ctx.strokeStyle="#202d42";ctx.lineWidth=1;ctx.fillStyle="#8192a9";ctx.font="10px Segoe UI";ctx.textAlign="left";
+    for(let i=0;i<=4;i++){const val=max-(max-min)*i/4, yy=pad.top+plotH*i/4;ctx.beginPath();ctx.moveTo(pad.left,yy);ctx.lineTo(pad.left+plotW,yy);ctx.stroke();ctx.fillText(price(val),pad.left+plotW+8,yy+3);}
+    const bodyW=Math.max(2,Math.min(10,slot*.62));
+    rows.forEach((r,i)=>{
+      const x=pad.left+i*slot+slot/2;
+      const up=r.close>=r.open;
+      const color=up?"#35d49a":"#ff657a";
+      ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=1;
+      ctx.beginPath();ctx.moveTo(x,y(r.high));ctx.lineTo(x,y(r.low));ctx.stroke();
+      const top=y(Math.max(r.open,r.close)), bottom=y(Math.min(r.open,r.close));
+      ctx.fillRect(x-bodyW/2,top,bodyW,Math.max(1,bottom-top));
+    });
+    ctx.fillStyle="#8192a9";ctx.textAlign="left";
+    const first=new Date(rows[0].timestamp), last=new Date(rows[rows.length-1].timestamp);
+    ctx.fillText(first.toLocaleString(),pad.left,height-6);
+    ctx.textAlign="right";ctx.fillText(last.toLocaleString(),pad.left+plotW,height-6);
+  }
+
+  async function refreshChart() {
+    const symbol=byId("symbolSelect").value;
+    const timeframe=byId("chartTimeframe").value;
+    if(!symbol){text("chartInfo","No market symbols available in the local database.");drawChart([]);return;}
+    try{
+      const response=await fetch("/api/market-data?symbol="+encodeURIComponent(symbol)+"&timeframe="+encodeURIComponent(timeframe)+"&limit=120",{cache:"no-store"});
+      const data=await response.json();
+      if(!response.ok)throw new Error(data.error||("HTTP "+response.status));
+      chartRows=safeList(data.candles);
+      drawChart(chartRows);
+      text("chartInfo",data.count+" candles · "+symbol+" · "+timeframe+(data.stale?" · STALE ("+ageLabel(data.latest_age_seconds)+")":" · Fresh"));
+      const last=chartRows[chartRows.length-1];
+      text("chartLastPrice",last?"Last close: "+price(last.close):"No saved price");
+    }catch(error){text("chartInfo","Chart unavailable: "+String(error));drawChart([]);}
+  }
+
+  async function loadMarketSymbols(preferredTimeframe) {
+    try{
+      const response=await fetch("/api/market-symbols",{cache:"no-store"});
+      const data=await response.json();
+      const select=byId("symbolSelect");
+      select.replaceChildren();
+      const symbols=safeList(data.symbols);
+      if(!symbols.length){select.add(new Option("No symbols",""));text("chartInfo","No stored candles found yet.");drawChart([]);return;}
+      for(const symbol of symbols)select.add(new Option(symbol,symbol));
+      const requested=select.querySelector("option[value='BTCUSDT']")? "BTCUSDT":symbols[0];
+      select.value=requested;
+      const frames=safeList(data.timeframes);
+      if(preferredTimeframe&&frames.includes(preferredTimeframe))byId("chartTimeframe").value=preferredTimeframe;
+      else if(frames.length)byId("chartTimeframe").value=frames[0];
+      await refreshChart();
+      await refreshMarketRegime();
+    }catch(error){text("chartInfo","Could not load market symbols: "+String(error));}
+  }
+
+  async function refreshMarketOverview() {
+    try {
+      const response = await fetch("/api/market-overview", {cache:"no-store"});
+      const data = await response.json();
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      text("marketWatchStatus",data.status||"UNKNOWN");
+      byId("marketWatchStatus").className="feed-status "+(data.status||"");
+      const body = byId("marketWatchBody");
+      body.replaceChildren();
+      const symbols = safeList(data.symbols);
+      if (!symbols.length) {
+        const row=document.createElement("tr"),cell=document.createElement("td");
+        cell.colSpan=7;cell.className="empty";cell.textContent="No stored ticker snapshots yet.";
+        row.append(cell);body.append(row);return;
+      }
+      for (const item of symbols) {
+        const row=document.createElement("tr");
+        const values=[
+          item.symbol,
+          price(item.price),
+          item.change_24h===null||item.change_24h===undefined?"—":Number(item.change_24h).toFixed(2)+"%",
+          price(item.high_24h),
+          price(item.low_24h),
+          item.volume_24h===null||item.volume_24h===undefined?"—":Number(item.volume_24h).toLocaleString(undefined,{maximumFractionDigits:4}),
+          item.timestamp?ageLabel(item.age_seconds):"—"
+        ];
+        values.forEach((value,index)=>{
+          const cell=document.createElement("td");cell.textContent=value;
+          if(index===2&&item.change_24h!==null&&item.change_24h!==undefined&&Number.isFinite(Number(item.change_24h)))cell.className=Number(item.change_24h)>=0?"positive":"negative";
+          row.append(cell);
+        });
+        body.append(row);
+      }
+    } catch (error) {
+      const body=byId("marketWatchBody");body.replaceChildren();
+      const row=document.createElement("tr"),cell=document.createElement("td");
+      cell.colSpan=7;cell.className="empty";cell.textContent="Market watch unavailable: "+String(error);
+      row.append(cell);body.append(row);
+    }
+  }
+
+  async function refreshMarketRegime() {
+    try {
+      const symbol=byId("symbolSelect").value||"BTCUSDT";
+      const timeframe=byId("chartTimeframe").value||"1h";
+      const response=await fetch("/api/market-regime?symbol="+encodeURIComponent(symbol)+"&timeframe="+encodeURIComponent(timeframe),{cache:"no-store"});
+      const data=await response.json();
+      if(!response.ok)throw new Error(data.error||("HTTP "+response.status));
+      text("regimeStatus",data.status||"UNKNOWN");
+      byId("regimeStatus").className="feed-status "+(data.status||"");
+      text("regimeUpdated",symbol+" · "+timeframe+" · "+String(data.candle_count??0)+" valid candles"+(data.latest_candle_at?" · Last candle "+new Date(data.latest_candle_at).toLocaleString():""));
+      text("regimeTrend",data.trend||"UNKNOWN");
+      text("regimeVolatility",data.volatility||"UNKNOWN");
+      text("regimeLiquidity",data.liquidity||"UNKNOWN");
+      text("regimePositioning",data.positioning||"UNKNOWN");
+      text("regimeLiquidations",data.liquidation_risk||"UNKNOWN");
+      text("regimeConfidence",data.available?((Number(data.confidence||0)*100).toFixed(0)+"%"):"—");
+      const m=data.metrics||{};
+      const fmt=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"—":Number(v).toFixed(2);
+      text("regimeMetrics","20-candle return "+fmt(m.return_20_pct)+"% · ATR14 "+fmt(m.atr14_pct)+"% · Range ratio "+fmt(m.recent_vs_baseline_range)+"x · Volume ratio "+fmt(m.recent_vs_baseline_volume)+"x · Venue dispersion "+fmt(m.cross_exchange_dispersion_bps)+" bps");
+      text("regimeReasons",safeList(data.reasons).join(" ")||(data.available?"No directional reason available.":"At least 60 valid candles are required."));
+      text("regimeWarnings",safeList(data.warnings).join(" · ")||"No data-quality warnings.");
+    }catch(error){text("regimeStatus","UNAVAILABLE");byId("regimeStatus").className="feed-status FAILED";text("regimeWarnings",String(error));}
+  }
+
+
+  async function refreshPortfolioSimulator() {
+    try {
+      const response=await fetch("/api/portfolio-simulator",{cache:"no-store"});
+      const data=await response.json();
+      if(!response.ok)throw new Error(data.message||("HTTP "+response.status));
+      const status=data.status||"WAITING";
+      text("portfolioSimStatus",status);
+      byId("portfolioSimStatus").className="feed-status "+status;
+      const m=data.metrics||{},wf=data.walk_forward||{};
+      const pct=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"—":Number(v).toFixed(2)+"%";
+      const num=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"—":Number(v).toFixed(2);
+      text("portfolioSimReturn",pct(m.total_return_pct));
+      text("portfolioSimDrawdown",pct(m.max_drawdown_pct));
+      text("portfolioSimTrades",String(m.total_trades??"—"));
+      text("portfolioSimSharpe",num(m.sharpe));
+      text("portfolioSimOos",pct(wf.median_oos_return_pct));
+      text("portfolioSimFees",money(m.fees_paid));
+      text("portfolioSimFunding",money(m.funding_net_paid_usd));
+      const gate=data.readiness_gate||{},gateStatus=gate.status||"UNAVAILABLE";
+      text("portfolioReadinessStatus",gateStatus);
+      byId("portfolioReadinessStatus").className="feed-status "+(gateStatus==="READY_FOR_PAPER_REVIEW"?"HEALTHY":"PARTIAL");
+      text("portfolioReadinessSummary",String(gate.passed_checks??0)+"/"+String(gate.total_checks??0)+" checks passed ? Paper review only ? Live trading never authorized");
+      const gateBody=byId("portfolioReadinessBody");gateBody.replaceChildren();
+      const checkLabels={complete_market_data:"Complete market data",complete_funding_history:"Complete funding history",positive_full_sample_return:"Positive full-sample return",positive_median_walk_forward_return:"Positive median walk-forward return",walk_forward_fold_consistency:"Walk-forward fold consistency",drawdown_within_configured_limit:"Drawdown within configured limit",profit_factor_above_minimum:"Profit factor above minimum",survives_double_cost_stress:"Survives double-cost stress",minimum_trade_sample:"Minimum trade sample"};
+      const checks=gate.checks||{};
+      for(const [key,passed] of Object.entries(checks)){
+        const tr=document.createElement("tr"),label=document.createElement("td"),result=document.createElement("td");
+        label.textContent=checkLabels[key]||key;result.textContent=passed?"PASS":"BLOCK";
+        result.className=passed?"positive":"negative";tr.append(label,result);gateBody.append(tr);
+      }
+      if(!Object.keys(checks).length){const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=2;td.className="empty";td.textContent="No readiness checks available.";tr.append(td);gateBody.append(tr);}
+      const corr=data.correlation_risk||{};
+      text("portfolioCorrelationSummary",corr.status==="HEALTHY"?"Correlation "+(corr.concentration_level||"UNKNOWN")+" · "+(corr.highest_absolute_pair||"?")+" · |rho|="+String(corr.highest_absolute_correlation??"?"):"Correlation risk: "+(corr.status||"UNAVAILABLE"));
+      const experiment=data.correlation_sizing_comparison||{},em=experiment.correlation_aware_metrics||{};
+      text("portfolioCorrReturn",pct(em.total_return_pct));
+      text("portfolioCorrDrawdown",pct(em.max_drawdown_pct));
+      text("portfolioCorrOos",pct(experiment.correlation_aware_walk_forward_median_return_pct));
+      const delta=experiment.return_delta_pct_points,ddDelta=experiment.drawdown_delta_pct_points,diag=experiment.diagnostics||{};
+      text("portfolioCorrSummary",experiment.research_only===true?"Return delta vs baseline "+pct(delta)+" · DD delta "+pct(ddDelta)+" · Adjusted entries "+String(diag.adjusted_entries??0)+" · Mean size factor "+num(diag.mean_size_factor):"Correlation sizing comparison unavailable.");
+      const generated=data.generated_at?new Date(data.generated_at):null;
+      text("portfolioSimUpdated",generated&&!Number.isNaN(generated.getTime())?"Generated "+generated.toLocaleString()+" · "+ageLabel(Math.max(0,(Date.now()-generated.getTime())/1000)):(data.message||"No simulation report."));
+      const body=byId("portfolioSimStressBody");body.replaceChildren();
+      const scenarios=data.stress_scenarios||{};
+      const entries=Object.entries(scenarios);
+      if(!entries.length){const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=5;td.className="empty";td.textContent="No stress scenarios available.";tr.append(td);body.append(tr);}
+      for(const [name,item] of entries){
+        const tr=document.createElement("tr");
+        const values=[name,pct(item.total_return_pct),pct(item.max_drawdown_pct),String(item.total_trades??"—"),item.profit_factor===null?"—":String(item.profit_factor??"—")];
+        values.forEach((v,i)=>{const td=document.createElement("td");td.textContent=v;if(i===1&&Number.isFinite(Number(item.total_return_pct)))td.className=Number(item.total_return_pct)>=0?"positive":"negative";tr.append(td);});
+        body.append(tr);
+      }
+      const warnings=[...safeList(data.warnings),...safeList(data.limitations).slice(0,4)];
+      text("portfolioSimWarnings",warnings.join(" · ")||"Research-only report loaded. No execution authority.");
+    }catch(error){
+      text("portfolioSimStatus","UNAVAILABLE");
+      byId("portfolioSimStatus").className="feed-status FAILED";
+      text("portfolioSimWarnings",String(error));
+    }
+  }
+
+  async function refreshTradeDiagnostics() {
+    try {
+      const response=await fetch("/api/trade-diagnostics",{cache:"no-store"});
+      const data=await response.json();
+      if(!response.ok)throw new Error(data.message||("HTTP "+response.status));
+      const status=data.status||"WAITING";
+      text("tradeDiagnosticsStatus",status);
+      byId("tradeDiagnosticsStatus").className="feed-status "+status;
+      if(status!=="HEALTHY"){text("tradeDiagnosticsWarnings",data.message||"Research diagnostics are waiting.");return;}
+      const d=data.trade_diagnostics||{},q=data.entry_quality||{},bridge=q.pnl_bridge||{};
+      const e=data.entry_filter_experiments||{},variants=e.variants||{},baseline=variants.baseline||{};
+      const x=data.exit_policy_experiments||{},exitVariants=x.variants||{};
+      const pct=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"—":Number(v).toFixed(2)+"%";
+      text("tradeDiagnosticsCount",String(q.trade_count??d.all_oos_trades??"—"));
+      text("tradeDiagnosticsGross",money(bridge.gross_pnl_usd));
+      text("tradeDiagnosticsFees",money(bridge.fees_usd));
+      text("tradeDiagnosticsNet",money(bridge.net_pnl_usd));
+      text("tradeDiagnosticsFunding",money(bridge.funding_paid_usd));
+      text("tradeDiagnosticsMedian",pct(baseline.walk_forward?.median_oos_return_pct));
+      const expectancy=q.expectancy_diagnostics||{};
+      text("tradeDiagnosticsBreakEven",pct(expectancy.actual_win_rate_pct)+" / "+pct(expectancy.net_break_even_win_rate_pct));
+      const fill=(id,rows,cols,mapper)=>{const body=byId(id);body.replaceChildren();const entries=Object.entries(rows||{});if(!entries.length){const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=cols;td.className="empty";td.textContent="No attribution available.";tr.append(td);body.append(tr);return;}for(const [name,item] of entries){const tr=document.createElement("tr");for(const value of mapper(name,item)){const td=document.createElement("td");td.textContent=value??"—";tr.append(td);}body.append(tr);}};
+      fill("tradeDiagnosticsSymbolBody",q.by_symbol,5,(name,m)=>[name,String(m.trades??0),pct(m.win_rate_pct),money(m.net_pnl_usd),m.profit_factor===null?"—":String(m.profit_factor??"—")]);
+      fill("tradeDiagnosticsExitBody",q.by_exit_reason,5,(name,m)=>[name,String(m.trades??0),pct(m.win_rate_pct),money(m.net_pnl_usd),money(m.fees_usd)]);
+      fill("tradeDiagnosticsScoreBody",q.by_signal_score_exact,5,(name,m)=>[name,String(m.trades??0),pct(m.win_rate_pct),money(m.net_pnl_usd),m.profit_factor===null?"—":String(m.profit_factor??"—")]);
+      fill("entryFilterExperimentBody",variants,6,(name,v)=>[name,pct(v.full_sample?.total_return_pct),pct(v.full_sample?.max_drawdown_pct),pct(v.walk_forward?.median_oos_return_pct),String(v.walk_forward?.positive_folds??0)+"/3",String(v.walk_forward?.total_oos_trades??0)]);
+      fill("exitPolicyExperimentBody",exitVariants,6,(name,v)=>[name,String(v.stop_loss_atr)+" / "+String(v.take_profit_atr),pct(v.full_sample?.total_return_pct),pct(v.walk_forward?.median_oos_return_pct),pct(v.walk_forward?.median_oos_drawdown_pct),String(v.walk_forward?.positive_folds??0)+"/3"]);
+      text("tradeDiagnosticsWarnings",(d.method||"")+" · "+(e.warning||"Exploratory research only")+" · "+(x.warning||"Exit sensitivity is exploratory only")+" · Execution disabled.");
+    }catch(error){text("tradeDiagnosticsStatus","UNAVAILABLE");byId("tradeDiagnosticsStatus").className="feed-status FAILED";text("tradeDiagnosticsWarnings",String(error));}
+  }
+
+  async function refreshSignalForwardReturns() {
+    try {
+      const response=await fetch("/api/signal-forward-returns",{cache:"no-store"});
+      const data=await response.json();
+      if(!response.ok)throw new Error(data.message||("HTTP "+response.status));
+      if(data.status!=="HEALTHY") { text("signalForwardWarnings",data.message||"Forward-return research is waiting."); return; }
+      const report=data.signal_forward_returns||{},combined=report.combined||{},pairs=report.pairs||[];
+      const pct=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"—":Number(v).toFixed(2)+"%";
+      const pf=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"—":Number(v).toFixed(3);
+      const fill=(id,rows,cols)=>{const body=byId(id);body.replaceChildren();if(!rows.length){const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=cols;td.className="empty";td.textContent="No results available.";tr.append(td);body.append(tr);return;}for(const row of rows){const tr=document.createElement("tr");for(const value of row){const td=document.createElement("td");td.textContent=value??"—";tr.append(td);}body.append(tr);}};
+      const summaryRows=[];
+      for(const [h,variants] of Object.entries(combined)){for(const [name,stats] of Object.entries(variants)){const a=stats.all_events||{},n=stats.non_overlapping_events||{};summaryRows.push([h+"h",name,String(a.events??0),String(n.events??0),pct(a.win_rate_pct),pct(a.mean_net_return_pct),pct(a.median_net_return_pct),pf(a.profit_factor)]);}}
+      fill("signalForwardSummaryBody",summaryRows,8);
+      const rollingRows=[];
+      for(const [h,variants] of Object.entries(report.rolling_oos||{})){
+        for(const [name,summary] of Object.entries(variants)){
+          for(const fold of (summary.folds||[])){
+            const m=fold.all_events||{},n=fold.non_overlapping_events||{},sides=fold.by_side||{};
+            rollingRows.push([h+"h",name,String(fold.fold),String(m.events??0),String(n.events??0),pct(n.mean_net_return_pct),pct(sides.BUY?.mean_net_return_pct),pct(sides.SELL?.mean_net_return_pct)]);
+          }
+          const m=summary.aggregate_oos||{},n=summary.aggregate_non_overlapping_oos||{};
+          rollingRows.push([h+"h",name,"All OOS",String(m.events??0),String(n.events??0),pct(n.mean_net_return_pct),"—","—"]);
+        }
+      }
+      fill("signalForwardRollingBody",rollingRows,8);
+      try {
+        const costResponse=await fetch("/api/signal-cost-sensitivity",{cache:"no-store"});
+        const costData=await costResponse.json();
+        if(!costResponse.ok||costData.status!=="HEALTHY") throw new Error(costData.message||("HTTP "+costResponse.status));
+        const costReport=costData.signal_cost_sensitivity||{},costRows=[];
+        for(const [h,variants] of Object.entries(costReport.horizons||{})){
+          for(const [variant,cases] of Object.entries(variants)){
+            for(const [caseName,stats] of Object.entries(cases)){
+              const m=stats.non_overlapping_oos||{};
+              costRows.push([h+"h",variant,caseName,String(m.events??0),pct(m.mean_net_return_pct),pct(m.win_rate_pct),pf(m.profit_factor),String(stats.positive_folds??0)+"/"+String(stats.folds_with_data??0)]);
+            }
+          }
+        }
+        fill("signalCostSensitivityBody",costRows,8);
+      } catch(costError) {
+        fill("signalCostSensitivityBody",[[String(costError)]],8);
+      }
+      const symbolRows=[];
+      for(const pair of pairs){if(pair.status!=="COMPLETE")continue;for(const [h,variants] of Object.entries(pair.horizons||{})){const raw=variants.raw?.all_events||{},gated=variants.regime_gated?.all_events||{};symbolRows.push([pair.symbol,h+"h",pct(raw.mean_net_return_pct),pct(gated.mean_net_return_pct),String(raw.events??0),String(gated.events??0)]);}}
+      fill("signalForwardSymbolBody",symbolRows,6);
+      const warnings=(report.warnings||[]).slice(0,4).join(" · ");
+      text("signalForwardWarnings",warnings+" · Trading and execution disabled.");
+    } catch(error) { text("signalForwardWarnings","Forward-return research unavailable: "+String(error)); }
+  }
+
+  async function refreshPortfolio() {
+    try{
+      const response=await fetch("/api/portfolio",{cache:"no-store"});
+      const data=await response.json();
+      text("portfolioStatus",data.status||"UNKNOWN");
+      byId("portfolioStatus").className="feed-status "+(data.status||"");
+      text("paperCash",data.cash===undefined?"—":money(data.cash));
+      text("paperEquity",data.equity===null||data.equity===undefined?"Unavailable":money(data.equity));
+      text("paperEquityLabel",data.equity_is_stale?"Last stored equity · STALE":"Marked equity");
+      text("paperPositions",data.position_count??"—");
+      const body=byId("positionsBody");body.replaceChildren();
+      const positions=safeList(data.positions);
+      if(!positions.length){
+        const row=document.createElement("tr"),cell=document.createElement("td");
+        cell.colSpan=4;cell.className="empty";
+        cell.textContent=data.status==="NOT_INITIALIZED"?"Paper account has not been initialized yet.":"No open paper positions.";
+        row.append(cell);body.append(row);
+      }else{
+        for(const position of positions){
+          const row=document.createElement("tr");
+          for(const value of [position.symbol,price(position.quantity),price(position.mark_price),money(position.market_value)]){
+            const cell=document.createElement("td");cell.textContent=value;row.append(cell);
+          }
+          body.append(row);
+        }
+      }
+      text("portfolioNote",data.valuation_note||((data.missing_prices||[]).length?"Missing marks: "+data.missing_prices.join(", "):"Values use locally stored ticker marks; no live valuation request is made."));
+    }catch(error){text("portfolioStatus","UNAVAILABLE");text("portfolioNote",String(error));}
+  }
+
+  async function refreshRiskStrategy() {
+    try {
+      const response=await fetch("/api/risk-strategy",{cache:"no-store"});
+      const data=await response.json();
+      if(!response.ok)throw new Error(data.message||("HTTP "+response.status));
+      text("riskStrategyStatus",data.status||"UNKNOWN");
+      byId("riskStrategyStatus").className="feed-status "+(data.status||"");
+      const pct=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"—":Number(v).toFixed(2)+"%";
+      text("riskDrawdown",pct(data.drawdown_pct));
+      text("riskDailyPnl",pct(data.daily_loss_pct===null?null:-Number(data.daily_loss_pct)));
+      text("riskHalt",data.halted?"HALTED":"Not halted");
+      text("riskPositions",String(data.open_positions_count??"—")+" / "+String(data.risk_concurrent_positions??"—"));
+      const journal=data.journal_30||{};
+      text("riskWinRate",pct(journal.win_rate_pct));
+      text("riskLosingStreak",String(journal.current_losing_streak??"—"));
+      text("riskJournalPnl",money(journal.recorded_pnl));
+      text("riskJournalFees",money(journal.recorded_fees));
+      const warnings=safeList(data.stale_reasons);
+      text("riskStrategyWarnings",warnings.length?warnings.join(" · "):(data.halt_reason||"No active risk/data-quality warnings reported."));
+      text("riskStrategyUpdated","Risk day: "+(data.current_day||"unknown")+" · Last activity: "+(data.last_activity_at||"unknown")+" ("+ageLabel(data.last_activity_age_seconds)+")");
+      const cfg=data.config||{};
+      text("riskThresholds","Risk/trade "+pct(cfg.risk_per_trade_pct)+" · Daily loss "+pct(cfg.daily_loss_limit_pct)+" · Max DD "+pct(cfg.max_drawdown_pct)+" · Max positions "+(cfg.max_concurrent_positions??"—"));
+      const fill=(id,rows,cols,mapper)=>{const body=byId(id);body.replaceChildren();if(!rows.length){const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=cols;td.className="empty";td.textContent="No records available.";tr.append(td);body.append(tr);return;}for(const item of rows){const tr=document.createElement("tr");for(const value of mapper(item)){const td=document.createElement("td");td.textContent=value??"—";tr.append(td);}body.append(tr);}};
+      fill("riskPositionsBody",safeList(data.open_positions),5,p=>[p.symbol,p.side,price(p.quantity),price(p.entry_price),price(p.stop_price)]);
+      fill("riskTradesBody",safeList(data.recent_trades),6,t=>[t.exit_time?new Date(t.exit_time).toLocaleString():"—",t.symbol,t.side,money(t.pnl),money(t.fee),t.exit_reason]);
+      fill("riskIntentsBody",safeList(data.recent_intents),5,t=>[t.created_at?new Date(t.created_at).toLocaleString():"—",t.symbol,t.side,t.status,t.reason]);
+      const counts=Object.entries(data.intent_counts||{}).map(([k,v])=>k+": "+v).join(" · ");
+      text("intentCounts",counts||"No intent history.");
+    }catch(error){text("riskStrategyStatus","UNAVAILABLE");byId("riskStrategyStatus").className="feed-status FAILED";text("riskStrategyWarnings",String(error));}
+  }
+
+
+  async function refreshDerivatives() {
+    try {
+      const response=await fetch("/api/derivatives-intelligence",{cache:"no-store"});
+      const data=await response.json();
+      if(!response.ok)throw new Error(data.message||("HTTP "+response.status));
+      text("derivativesStatus",data.status||"UNKNOWN");
+      byId("derivativesStatus").className="feed-status "+(data.status||"");
+      text("derivativesUpdated",data.generated_at?"Snapshot: "+new Date(data.generated_at).toLocaleString()+" · "+ageLabel(data.age_seconds):"No snapshot timestamp.");
+      text("derivativesWarnings",safeList(data.warnings).join(" · ")||"No data-quality warnings.");
+      const body=byId("derivativesBody");body.replaceChildren();
+      const rows=safeList(data.records);
+      if(!rows.length){const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=13;td.className="empty";td.textContent="No valid derivatives data. Run the collector explicitly to populate this panel.";tr.append(td);body.append(tr);return;}
+      for(const row of rows){
+        const snap=row.snapshot||{},analysis=row.analysis||{};
+        const funding=snap.funding_rate===null||snap.funding_rate===undefined?"?":(Number(snap.funding_rate)*100).toFixed(4)+"%";
+        const imbalance=snap.book_imbalance===null||snap.book_imbalance===undefined?"?":Number(snap.book_imbalance).toFixed(3);
+        const interpretation=safeList(analysis.interpretations).join(" ");
+        const ratios=[["T",snap.taker_long_short_ratio],["A",snap.account_long_short_ratio],["TP",snap.top_trader_position_ratio],["TA",snap.top_trader_account_ratio]].filter(([,v])=>v!==null&&v!==undefined&&Number.isFinite(Number(v))).map(([label,value])=>label+" "+Number(value).toFixed(3)).join(" · ")||"?";
+        const values=[snap.symbol||"?",price(snap.mark_price),snap.mark_index_basis_bps===null||snap.mark_index_basis_bps===undefined?"?":Number(snap.mark_index_basis_bps).toFixed(2),funding,money(snap.open_interest_usd),analysis.open_interest_change_pct===null||analysis.open_interest_change_pct===undefined?"?":Number(analysis.open_interest_change_pct).toFixed(2)+"%",snap.spread_bps===null||snap.spread_bps===undefined?"?":Number(snap.spread_bps).toFixed(2),imbalance,money(snap.long_liquidations_usd),money(snap.short_liquidations_usd),ratios,snap.data_quality||"?",interpretation];
+        const tr=document.createElement("tr");
+        values.forEach((value,index)=>{const td=document.createElement("td");td.textContent=value;if(index===7)td.style.minWidth="280px";tr.append(td);});
+        body.append(tr);
+        if(safeList(analysis.flags).length){const detail=document.createElement("tr"),cell=document.createElement("td");cell.colSpan=13;cell.className="empty";cell.textContent=snap.symbol+" flags: "+analysis.flags.join(", ");detail.append(cell);body.append(detail);}
+      }
+    }catch(error){text("derivativesStatus","UNAVAILABLE");byId("derivativesStatus").className="feed-status FAILED";text("derivativesWarnings",String(error));}
+  }
+
+  async function refreshCrossExchange() {
+    try {
+      const response=await fetch("/api/cross-exchange",{cache:"no-store"});
+      const data=await response.json();
+      if(!response.ok)throw new Error("HTTP "+response.status);
+      text("crossExchangeStatus",data.status||"UNKNOWN");
+      byId("crossExchangeStatus").className="feed-status "+(data.status||"");
+      text("crossExchangeUpdated",data.generated_at?"Snapshot: "+new Date(data.generated_at).toLocaleString()+" · "+ageLabel(data.age_seconds):"No snapshot timestamp.");
+      text("crossExchangeWarnings",safeList(data.warnings).join(" | ")||"No venue-level warnings.");
+      const body=byId("crossExchangeBody"),venueBody=byId("crossExchangeVenuesBody");
+      body.replaceChildren();venueBody.replaceChildren();
+      const items=safeList(data.symbols);
+      if(!items.length){const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=6;td.className="empty";td.textContent="No cross-exchange data collected.";tr.append(td);body.append(tr);return;}
+      const pct=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"?":(Number(v)*100).toFixed(4)+"%";
+      for(const item of items){
+        const tr=document.createElement("tr");
+        const values=[item.symbol,String(item.exchange_count||0),price(item.median_reference_price),item.max_price_deviation_bps===null||item.max_price_deviation_bps===undefined?"?":Number(item.max_price_deviation_bps).toFixed(2)+" bps",pct(item.funding_min)+" / "+pct(item.funding_max),money(item.oi_reported_usd_sum)];
+        for(const value of values){const td=document.createElement("td");td.textContent=value;tr.append(td);}
+        body.append(tr);
+        for(const venue of safeList(item.venues)){
+          const row=document.createElement("tr");
+          const sourceTime=venue.source_timestamp_ms?new Date(Number(venue.source_timestamp_ms)).toLocaleString():"—";
+          const cells=[item.symbol,venue.exchange,price(venue.last_price??venue.mark_price),pct(venue.funding_rate),money(venue.open_interest_usd),money(venue.volume_24h_usd),sourceTime];
+          for(const value of cells){const td=document.createElement("td");td.textContent=value;row.append(td);}
+          venueBody.append(row);
+        }
+      }
+    }catch(error){text("crossExchangeStatus","UNAVAILABLE");byId("crossExchangeStatus").className="feed-status FAILED";text("crossExchangeWarnings",String(error));}
+  }
+
+  async function refreshSignalAdvisory() {
+    try {
+      const response=await fetch("/api/signal-advisory",{cache:"no-store"});
+      const data=await response.json();
+      if(!response.ok)throw new Error("HTTP "+response.status);
+      const status=data.status||"UNKNOWN";
+      text("signalAdvisoryStatus",status);
+      byId("signalAdvisoryStatus").className="feed-status "+(status==="HEALTHY"?"HEALTHY":status==="STALE"?"PARTIAL":"FAILED");
+      const sq=data.signal_quality||{},promo=data.promotion_readiness||{},base=data.holdout_baseline||{};
+      const pct=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"—":Number(v).toFixed(2)+"%";
+      text("signalAdvisoryQualityTier",sq.quality_tier||"—");
+      const qualityEl=byId("signalAdvisoryQualityTier");
+      qualityEl.className=sq.quality_tier==="ELEVATED_RISK"?"negative":"";
+      text("signalAdvisoryPromotionChecks",data.available?String(promo.passed_checks??0)+" / "+String(promo.total_checks??0):"—");
+      text("signalAdvisoryPromotionStatus",promo.status||"—");
+      const promoEl=byId("signalAdvisoryPromotionStatus");
+      promoEl.className=promo.status==="READY_FOR_HUMAN_PAPER_REVIEW"?"positive":promo.status?"negative":"";
+      text("signalAdvisoryHypotheses",data.available?String(data.validated_hypothesis_count??0)+" / "+String(data.tested_hypothesis_count??0):"—");
+      text("signalAdvisoryHoldoutGrossNet",data.available?(pct(base.mean_gross_return_pct)+" / "+pct(base.mean_net_return_pct)):"—");
+      const codes=safeList(sq.risk_warning_codes);
+      text("signalAdvisoryWarningCodes",codes.length?codes.join(", "):(data.available?"NONE":"—"));
+      text("signalAdvisoryUpdated",data.generated_at?"Generated: "+new Date(data.generated_at).toLocaleString()+" · "+ageLabel(data.age_seconds)+" · Holdout N="+String(base.events??0):"No signal advisory diagnostic report available.");
+      const body=byId("signalAdvisoryChecksBody");body.replaceChildren();
+      const labels={
+        minimum_non_overlapping_oos_sample:"Minimum non-overlapping OOS sample",
+        gross_edge_clears_cost_hurdle:"Gross edge clears round-trip cost hurdle",
+        positive_oos_net_expectancy:"Positive OOS net expectancy",
+        bootstrap_ci95_strictly_positive:"95% block-bootstrap CI strictly positive",
+        holm_multiple_testing_significant:"Holm-adjusted multiple-testing p < 0.05",
+        multi_fold_oos_consistency:"Multi-fold OOS sign consistency",
+        survives_execution_friction_sensitivity:"Survives execution-friction delay stress",
+        complete_funding_coverage_for_full_sample:"Complete funding coverage for full sample",
+      };
+      const checks=promo.checks||{};
+      const entries=Object.entries(checks);
+      if(!entries.length){
+        const tr=document.createElement("tr"),td=document.createElement("td");
+        td.colSpan=2;td.className="empty";td.textContent="No promotion checks available.";
+        tr.append(td);body.append(tr);
+      } else {
+        for(const [key,passed] of entries){
+          const tr=document.createElement("tr"),label=document.createElement("td"),result=document.createElement("td");
+          label.textContent=labels[key]||key;result.textContent=passed?"PASS":"BLOCK";
+          result.className=passed?"positive":"negative";tr.append(label,result);body.append(tr);
+        }
+      }
+      text("signalAdvisoryWarnings",safeList(data.warnings).join(" · ")||"Advisory-only diagnostics loaded; execution disabled.");
+    }catch(error){
+      text("signalAdvisoryStatus","UNAVAILABLE");
+      byId("signalAdvisoryStatus").className="feed-status FAILED";
+      text("signalAdvisoryWarnings",String(error));
+    }
+  }
+
+  async function refreshResearchStatus() {
+    try {
+      const response=await fetch("/api/research-status",{cache:"no-store"});
+      const data=await response.json();
+      if(!response.ok)throw new Error("HTTP "+response.status);
+      text("researchStatus",data.status||"UNKNOWN");
+      byId("researchStatus").className="feed-status "+(data.status||"");
+      text("researchAge",data.available?ageLabel(data.age_seconds):"—");
+      text("researchApproved",data.available?String(data.approved_asset_count??0)+" / "+String(data.asset_count??0):"—");
+      text("researchNews",data.news_items===null||data.news_items===undefined?"No news data":String(data.news_items));
+      text("researchGenerated",data.generated_at?"Generated: "+new Date(data.generated_at).toLocaleString():"No research report timestamp.");
+      text("researchPosture","Portfolio posture · "+(data.portfolio_risk_posture||"—"));
+      text("researchWarnings",safeList(data.warnings).join(" · ")||(data.advisory_only?"Advisory-only report; no execution authority.":""));
+      const body=byId("researchAssetsBody");body.replaceChildren();
+      const assets=safeList(data.assets);
+      if(!assets.length){const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=7;td.className="empty";td.textContent="No asset research summaries available.";tr.append(td);body.append(tr);return;}
+      const pct=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"—":Number(v).toFixed(2)+"%";
+      for(const asset of assets){
+        const tr=document.createElement("tr");
+        const values=[asset.symbol+" · "+asset.timeframe,asset.selected_candidate_id,pct(asset.best_oos_return_pct),asset.best_oos_sharpe===null||asset.best_oos_sharpe===undefined?"—":Number(asset.best_oos_sharpe).toFixed(3),pct(asset.best_oos_max_drawdown_pct),pct(asset.mc_ruin_probability_pct),asset.quality_passed===true?"PASS":asset.quality_passed===false?"FAIL":"—"];
+        values.forEach((value,index)=>{const td=document.createElement("td");td.textContent=value;if(index===2&&asset.best_oos_return_pct!==null&&asset.best_oos_return_pct!==undefined)td.className=Number(asset.best_oos_return_pct)>=0?"positive":"negative";tr.append(td);});
+        body.append(tr);
+        for(const reason of safeList(asset.rejection_reasons)){const detail=document.createElement("tr"),cell=document.createElement("td");cell.colSpan=7;cell.className="empty";cell.textContent=asset.symbol+" rejection: "+reason;detail.append(cell);body.append(detail);}
+      }
+    }catch(error){text("researchStatus","UNAVAILABLE");byId("researchStatus").className="feed-status FAILED";text("researchWarnings",String(error));}
+  }
+
+  async function searchKnowledge() {
+    const queryText=byId("knowledgeQuery").value.trim();
+    const root=byId("knowledgeResults");
+    root.replaceChildren();
+    if(!queryText){const p=document.createElement("p");p.className="empty";p.textContent="Enter a topic to search.";root.append(p);return;}
+    const loading=document.createElement("p");loading.className="empty";loading.textContent="Searching curated notes…";root.append(loading);
+    try{
+      const response=await fetch("/api/knowledge?q="+encodeURIComponent(queryText),{cache:"no-store"});
+      const data=await response.json();
+      if(!response.ok)throw new Error(data.message||("HTTP "+response.status));
+      root.replaceChildren();
+      const results=safeList(data.results);
+      if(!results.length){const p=document.createElement("p");p.className="empty";p.textContent="No matching notes. Try a broader topic such as risk, liquidity, funding, or validation.";root.append(p);return;}
+      const sourceIndex=new Map(safeList(data.sources).map(s=>[s.id,s]));
+      for(const item of results){
+        const article=document.createElement("article");article.style.cssText="border-top:1px solid #202d42;padding:14px 0";
+        const heading=document.createElement("h3");heading.textContent=item.title+" · "+String(item.evidence_level||"general").replaceAll("_"," ");article.append(heading);
+        const summary=document.createElement("p");summary.className="empty";summary.textContent=item.summary||"";article.append(summary);
+        const application=document.createElement("p");application.style.cssText="font-size:12px;color:#c5d2e3;line-height:1.6";application.textContent="ATLAS application: "+(item.application||"");article.append(application);
+        const limitations=document.createElement("p");limitations.style.cssText="font-size:12px;color:#9aaac0;line-height:1.6";limitations.textContent="Limitations: "+(item.limitations||"");article.append(limitations);
+        const links=document.createElement("div");links.className="chart-meta";
+        for(const sourceId of safeList(item.sources)){const source=sourceIndex.get(sourceId);if(!source)continue;const a=document.createElement("a");a.href=source.url;a.target="_blank";a.rel="noopener noreferrer";a.textContent=source.publisher+": "+source.title;a.style.cssText="color:#9fc4ff;margin-right:12px";links.append(a);}
+        article.append(links);root.append(article);
+      }
+    }catch(error){root.replaceChildren();const p=document.createElement("p");p.className="errors";p.textContent="Knowledge search unavailable: "+String(error);root.append(p);}
+  }
+
+  async function refreshMarketFeed() {
+    try {
+      const response=await fetch("/api/market-feed",{cache:"no-store"});
+      const data=await response.json();
+      if(!response.ok)throw new Error("HTTP "+response.status);
+      text("marketFeedStatus",data.status||"UNKNOWN");
+      byId("marketFeedStatus").className="feed-status "+(data.status||"");
+      const pairs=safeList(data.pairs);
+      const healthy=pairs.filter(p=>p.candles>=60&&!p.stale).length;
+      const totalCandles=pairs.reduce((sum,p)=>sum+(Number(p.candles)||0),0);
+      text("marketFeedHealthy",healthy+" / "+pairs.length);
+      text("marketFeedCandles",totalCandles.toLocaleString());
+      text("marketFeedErrors",Object.keys(data.errors||{}).length+Object.keys(data.intelligence_errors||{}).length+Object.keys(data.ticker_errors||{}).length);
+      text("marketFeedUpdated",data.generated_at?"Snapshot: "+new Date(data.generated_at).toLocaleString()+" · poll every "+String(data.poll_interval_seconds||15)+"s":"Feed has not completed its first cycle.");
+      const pairSummary=pairs.map(p=>p.symbol+" "+p.timeframe+": "+p.candles+" candles · "+(p.stale?"STALE":ageLabel(p.age_seconds))).join("  |  ")||data.message||"No pairs collected.";
+      const tickerSources=Object.entries(data.ticker_sources||{}).map(([symbol,source])=>symbol+"="+source).join(" · ");
+      text("marketFeedPairs",pairSummary+(tickerSources?" · Ticker providers: "+tickerSources:""));
+      const errors=Object.entries(data.errors||{}).map(([key,value])=>key+": "+value);
+      const intelligence=data.intelligence_status||{};
+      const intelligenceLabel="Tickers "+(data.ticker_status||"WAITING")+" · Derivatives "+(intelligence.derivatives||"WAITING")+" · Cross-exchange "+(intelligence.cross_exchange||"WAITING")+" · Funding history "+(data.funding_history_status||"WAITING")+" ("+(data.funding_history_rows||0)+" rows)";
+      text("marketFeedWarnings",[...errors,...Object.entries(data.intelligence_errors||{}).map(([key,value])=>key+": "+value),...Object.entries(data.ticker_errors||{}).map(([key,value])=>key+": "+value),...safeList(data.stale_pairs).map(x=>x+" stale")].join(" · ")||intelligenceLabel+" · Trading remains disabled in this service.");
+      text("marketFeedUpdated",(data.generated_at?"Snapshot: "+new Date(data.generated_at).toLocaleString():"No feed snapshot")+" · "+intelligenceLabel);
+    }catch(error){text("marketFeedStatus","UNAVAILABLE");byId("marketFeedStatus").className="feed-status FAILED";text("marketFeedWarnings",String(error));}
+  }
+
+  async function refreshRegimeBacktest() {
+    try {
+      const response=await fetch("/api/regime-backtest",{cache:"no-store"});
+      const data=await response.json();
+      if(!response.ok)throw new Error(data.message||("HTTP "+response.status));
+      const status=data.status||"WAITING";
+      text("regimeBacktestStatus",status);
+      byId("regimeBacktestStatus").className="feed-status "+status;
+      const summary=data.summary||{};
+      text("regimeBacktestPairs",String(summary.pairs_complete??0)+" / "+String(summary.pairs_requested??0));
+      text("regimeBacktestFailed",String((summary.pairs_failed??0))+" / "+String(summary.pairs_insufficient_data??0));
+      const generated=data.generated_at?new Date(data.generated_at):null;
+      text("regimeBacktestGenerated",generated&&!Number.isNaN(generated.getTime())?ageLabel(Math.max(0,(Date.now()-generated.getTime())/1000)):"—");
+      text("regimeBacktestSource",data.generated_at?"Generated "+generated.toLocaleString()+" · "+String(data.source||""):(data.message||"No report generated yet."));
+      const body=byId("regimeBacktestBody");
+      body.replaceChildren();
+      const pairs=safeList(data.pairs);
+      if(!pairs.length){
+        const tr=document.createElement("tr"),td=document.createElement("td");
+        td.colSpan=13;td.className="empty";td.textContent=data.message||"No historical backtest report available.";tr.append(td);body.append(tr);
+      }
+      for(const pair of pairs){
+        const tr=document.createElement("tr");
+        const hold=pair.chronological_holdout||{};
+        const base=hold.baseline||{}, gated=hold.regime_aware||{};
+        const wf=pair.expanding_walk_forward||{};
+        const values=[pair.symbol||"—",pair.timeframe||"—",pair.data?.rows_closed??"—",
+          pair.status==="COMPLETE"?(base.total_trades??0):"—",
+          pair.status==="COMPLETE"?Number(base.total_return_pct||0).toFixed(2)+"%":"—",
+          pair.status==="COMPLETE"?Number(base.max_drawdown_pct||0).toFixed(2)+"%":"—",
+          pair.status==="COMPLETE"?(gated.total_trades??0):"—",
+          pair.status==="COMPLETE"?Number(gated.total_return_pct||0).toFixed(2)+"%":"—",
+          pair.status==="COMPLETE"?Number(gated.max_drawdown_pct||0).toFixed(2)+"%":"—",
+          pair.data?.data_quality||pair.status||"—",
+          pair.status==="COMPLETE"?String(wf.regime_better_return_folds??0)+"/"+String(wf.folds??0):"—",
+          pair.status==="COMPLETE"?Number(wf.regime_median_return_pct||0).toFixed(2)+"%":"—",
+          pair.status==="COMPLETE"?Number(wf.regime_median_drawdown_pct||0).toFixed(2)+"%":"—"];
+        for(const value of values){const td=document.createElement("td");td.textContent=String(value);tr.append(td);}
+        body.append(tr);
+      }
+      const warnings=[...safeList(data.warnings),...pairs.filter(p=>p.message).map(p=>p.symbol+" "+p.timeframe+": "+p.message)];
+      text("regimeBacktestWarnings",warnings.join(" · ")||"Report loaded. Results are historical simulations only.");
+    }catch(error){
+      text("regimeBacktestStatus","UNAVAILABLE");
+      byId("regimeBacktestStatus").className="feed-status FAILED";
+      text("regimeBacktestWarnings",String(error));
+    }
+  }
+
+  async function refreshStatus() {
+    try {
+      const response = await fetch("/api/market-status", {cache:"no-store"});
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const data = await response.json();
+      byId("connectionDot").className = "dot ok";
+      text("connectionText", "Dashboard connected");
+      text("overallStatus", data.status || "UNKNOWN");
+      byId("overallStatus").style.color = data.status === "HEALTHY" ? "#6ce4b5" : data.status === "PARTIAL" ? "#ffd27b" : data.status === "FAILED" ? "#ff9baa" : "#c4d2e5";
+      text("timeframeBadge", "Timeframe · " + (data.timeframe || "—"));
+      if (data.completed_at) {
+        const date = new Date(data.completed_at);
+        const age = Math.max(0, Math.round((Date.now() - date.getTime()) / 1000));
+        text("updatedAt", "Last collection: " + date.toLocaleString() + " · " + age + "s ago · duration " + Number(data.duration_seconds || 0).toFixed(2) + "s");
+      } else text("updatedAt", data.message || "Waiting for the first collector cycle.");
+      renderFeed("ticker", data.tickers);
+      renderFeed("candle", data.candles);
+      if(!byId("symbolSelect").value) await loadMarketSymbols(data.timeframe);
+    } catch (error) {
+      byId("connectionDot").className = "dot bad";
+      text("connectionText", "API unavailable");
+      text("overallStatus", "DISCONNECTED");
+      text("updatedAt", String(error));
+    }
+  }
+
+  byId("refreshChart").addEventListener("click",refreshChart);
+  byId("knowledgeSearch").addEventListener("click",searchKnowledge);
+  byId("knowledgeQuery").addEventListener("keydown",event=>{if(event.key==="Enter")searchKnowledge();});
+  byId("symbolSelect").addEventListener("change",()=>{refreshChart();refreshMarketRegime();});
+  byId("chartTimeframe").addEventListener("change",()=>{refreshChart();refreshMarketRegime();});
+  window.addEventListener("resize",()=>drawChart(chartRows));
+  refreshStatus();
+  refreshMarketFeed();
+  refreshRegimeBacktest();
+  refreshPortfolioSimulator();refreshTradeDiagnostics();refreshSignalForwardReturns();
+  loadMarketSymbols("1m");
+  refreshPortfolio();
+  refreshMarketOverview();
+  refreshRiskStrategy();
+  refreshSignalAdvisory();
+  refreshResearchStatus();
+  refreshDerivatives();
+  refreshCrossExchange();
+  setInterval(()=>{refreshStatus();refreshMarketFeed();refreshRegimeBacktest();refreshPortfolioSimulator();refreshTradeDiagnostics();refreshSignalForwardReturns();refreshPortfolio();refreshMarketOverview();refreshChart();refreshRiskStrategy();refreshSignalAdvisory();refreshResearchStatus();refreshDerivatives();refreshCrossExchange();refreshMarketRegime();},15000);
+</script>
+</body>
+</html>

@@ -15,6 +15,13 @@ param(
 $ErrorActionPreference = "Stop"
 $root = if ($PSScriptRoot) { Join-Path $PSScriptRoot ".." } else { Get-Location }
 Set-Location $root
+$TempRoot = Join-Path $root "tmp"
+$PyCacheRoot = Join-Path $TempRoot "pycache"
+New-Item -ItemType Directory -Path $PyCacheRoot -Force | Out-Null
+$env:TEMP = $TempRoot
+$env:TMP = $TempRoot
+$env:TMPDIR = $TempRoot
+$env:PYTHONPYCACHEPREFIX = $PyCacheRoot
 $py = ".\.venv\Scripts\python.exe"
 
 function Step($name, [scriptblock]$body) {

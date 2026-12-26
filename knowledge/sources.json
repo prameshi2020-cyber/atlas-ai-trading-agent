@@ -1,0 +1,713 @@
+{
+  "sources": [
+    {
+      "id": "cme_position_size",
+      "title": "Proper Position Size",
+      "publisher": "CME Group",
+      "type": "professional_education",
+      "url": "https://www.cmegroup.com/education/courses/trade-and-risk-management/proper-position-size",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "cfa_portfolio",
+      "title": "Active Equity Investing: Portfolio Construction",
+      "publisher": "CFA Institute",
+      "type": "professional_education",
+      "url": "https://www.cfainstitute.org/insights/professional-learning/refresher-readings/2026/active-equity-investing-portfolio-construction",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "cftc_crypto_risk",
+      "title": "Understand the Risks of Virtual Currency Trading",
+      "publisher": "CFTC",
+      "type": "regulator",
+      "url": "https://www.cftc.gov/LearnAndProtect/AdvisoriesAndArticles/understand_risks_of_virtual_currency.html",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "bailey_pbo",
+      "title": "The Probability of Backtest Overfitting",
+      "publisher": "Bailey et al.",
+      "type": "peer_reviewed_method",
+      "url": "https://papers.ssrn.com/sol3/Papers.cfm?abstract_id=2326253"
+    },
+    {
+      "id": "cfa_risk_measurement",
+      "title": "Measuring and Managing Market Risk",
+      "publisher": "CFA Institute",
+      "type": "professional_education",
+      "url": "https://www.cfainstitute.org/insights/professional-learning/refresher-readings/2026/measuring-managing-market-risk",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "cfa_trade_execution",
+      "title": "Trade Strategy and Execution",
+      "publisher": "CFA Institute",
+      "type": "professional_education",
+      "url": "https://www.cfainstitute.org/insights/professional-learning/refresher-readings/2026/trade-strategy-execution",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "binance_funding",
+      "title": "What Are Funding Rates in Crypto Markets?",
+      "publisher": "Binance Academy",
+      "type": "exchange_education",
+      "url": "https://www.binance.com/en/academy/articles/what-are-funding-rates-in-crypto-markets",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "binance_funding_faq",
+      "title": "Introduction to Binance Futures Funding Rates",
+      "publisher": "Binance Support",
+      "type": "exchange_primary",
+      "url": "https://www.binance.com/en/support/faq/detail/360033525031",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "binance_market_streams",
+      "title": "Market Data Streams",
+      "publisher": "Binance Developer Documentation",
+      "type": "exchange_primary",
+      "url": "https://developers.binance.me/en/docs/products/caas/market-data-streams"
+    },
+    {
+      "id": "binance_api_limits",
+      "title": "REST API rate limits",
+      "publisher": "Binance Developer Documentation",
+      "type": "exchange_primary",
+      "url": "https://developers.binance.com/en/docs/products/spot/rest-api",
+      "last_verified_at": "2026-12-26",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "Official Binance Spot REST API documentation; URL reachability and page identity verified, with claim-level support assessed separately in the Phase G ledger."
+    },
+    {
+      "id": "binance_spot_streams",
+      "title": "WebSocket Streams for Binance",
+      "publisher": "Binance Spot API Docs",
+      "type": "exchange_primary",
+      "url": "https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-streams.md",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "tzouvanas_momentum",
+      "title": "Momentum trading in cryptocurrencies: Short-term returns and diversification benefits",
+      "publisher": "Economics Letters (2020)",
+      "type": "peer_reviewed_empirical",
+      "url": "https://www.sciencedirect.com/science/article/pii/S0165176519303647"
+    },
+    {
+      "id": "wu_pinsky_2026",
+      "title": "Lagged momentum and reversal in BTC/ETH sessions",
+      "publisher": "Journal of Risk and Financial Management (2026)",
+      "type": "peer_reviewed_empirical",
+      "url": "https://www.mdpi.com/1911-8074/19/9/692",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "deprez_froemmel",
+      "title": "Are simple technical trading rules profitable in bitcoin markets?",
+      "publisher": "International Review of Economics & Finance (2024)",
+      "type": "peer_reviewed_empirical",
+      "url": "https://www.sciencedirect.com/science/article/abs/pii/S1059056024003010"
+    },
+    {
+      "id": "harris_trading_exchanges",
+      "title": "Trading and Exchanges: Market Microstructure for Practitioners",
+      "publisher": "Larry Harris (book)",
+      "type": "book_reference",
+      "url": "https://global.oup.com/academic/product/trading-and-exchanges-978019514470aw"
+    },
+    {
+      "id": "ohara_microstructure",
+      "title": "Market Microstructure Theory",
+      "publisher": "Maureen O'Hara (book)",
+      "type": "book_reference",
+      "url": "https://www.wiley.com/en-us/Market+Microstructure+Theory-p-9780631207610"
+    },
+    {
+      "id": "glassnode_exchange_metrics",
+      "title": "Bitcoin On-Chain Exchange Metrics: The Good, The Bad, The Ugly",
+      "publisher": "Glassnode Research",
+      "type": "professional_research",
+      "url": "https://research.glassnode.com/exchange-metrics/",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "glassnode_point_in_time",
+      "title": "Point-in-Time Metrics",
+      "publisher": "Glassnode Documentation",
+      "type": "data_methodology",
+      "url": "https://docs.glassnode.com/data/point-in-time-metrics",
+      "last_verified_at": "2026-12-26",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "Reviewed append-only historical semantics, computed_at timestamp availability and publication lag, and metric-specific PIT coverage start dates; reachability and page identity only."
+    },
+    {
+      "id": "cme_cvol_skew",
+      "title": "Introduction to CVOL Skew",
+      "publisher": "CME Group",
+      "type": "professional_education",
+      "url": "https://www.cmegroup.com/education/courses/introduction-to-cvol/introduction-to-cvol-skew",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "cme_cvol_index",
+      "title": "Understanding the CVOL Index",
+      "publisher": "CME Group",
+      "type": "professional_education",
+      "url": "https://www.cmegroup.com/education/courses/introduction-to-cvol/understanding-the-cvol-index",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "cftc_pump_dump",
+      "title": "Beware Virtual Currency Pump-and-Dump Schemes",
+      "publisher": "CFTC",
+      "type": "regulator",
+      "url": "https://www.cftc.gov/LearnAndProtect/AdvisoriesAndArticles/beware_virtual_currency_pump_dump.html",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "cftc_digital_asset_frauds",
+      "title": "Digital Asset Frauds",
+      "publisher": "CFTC",
+      "type": "regulator",
+      "url": "https://www.cftc.gov/LearnAndProtect/digitalassetfrauds",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "gateio_futures_api",
+      "title": "Gate API v4 Futures Market Data",
+      "publisher": "Gate.io Developer Documentation",
+      "type": "exchange_primary",
+      "url": "https://www.gate.com/docs/developers/apiv4/en/futures/",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "coinglass_derivatives_overview",
+      "title": "CoinGlass API Overview",
+      "publisher": "CoinGlass Documentation",
+      "type": "market_data_provider_documentation",
+      "url": "https://docs.coinglass.com/reference/getting-started-with-your-api",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "binance_usdm_api",
+      "title": "USD?-M Futures REST API",
+      "publisher": "Binance Developer Documentation",
+      "type": "exchange_primary",
+      "url": "https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "bybit_v5_market",
+      "title": "V5 Market Data API",
+      "publisher": "Bybit Developer Documentation",
+      "type": "exchange_primary",
+      "url": "https://bybit-exchange.github.io/docs/v5/market/tickers",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "okx_public_market",
+      "title": "Public Data and Market Data API",
+      "publisher": "OKX Developer Documentation",
+      "type": "exchange_primary",
+      "url": "https://www.okx.com/docs-v5/en/#public-data-rest-api-get-funding-rate",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "aqr_century_trend",
+      "title": "A Century of Evidence on Trend-Following Investing",
+      "publisher": "AQR Capital Management · Hurst, Ooi, Pedersen",
+      "type": "institutional_research",
+      "url": "https://www.aqr.com/Insights/Research/Journal-Article/A-Century-of-Evidence-on-Trend-Following-Investing",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "bailey_deflated_sharpe",
+      "title": "The Deflated Sharpe Ratio: Correcting for Selection Bias, Backtest Overfitting and Non-Normality",
+      "publisher": "Bailey and López de Prado · Journal of Portfolio Management",
+      "type": "peer_reviewed_method",
+      "url": "https://papers.ssrn.com/sol3/papers.cfm?abstract_id=2460551"
+    },
+    {
+      "id": "carver_systematic_trading",
+      "title": "Systematic Trading",
+      "publisher": "Robert Carver · Harriman House",
+      "type": "book_reference",
+      "url": "https://www.panmacmillan.com/authors/robert-carver/systematic-trading/9780857194459",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "fed_monetary_policy",
+      "title": "Monetary Policy",
+      "publisher": "Board of Governors of the Federal Reserve System",
+      "type": "central_bank_primary",
+      "url": "https://www.federalreserve.gov/monetarypolicy.htm",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "fed_sep_guide",
+      "title": "Guide to the Summary of Economic Projections",
+      "publisher": "Board of Governors of the Federal Reserve System",
+      "type": "central_bank_primary",
+      "url": "https://www.federalreserve.gov/monetarypolicy/guide-to-the-summary-of-economic-projections.htm",
+      "last_verified_at": "2026-12-26",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "Federal Reserve SEP guide inspected for participant-level projections and their conditional individual appropriate-policy assumptions. Claim-level assessment is recorded separately in the Phase G support ledger; reachability is not a blanket claim-support or independence certification."
+    },
+    {
+      "id": "bls_cpi_methods",
+      "title": "Consumer Price Index: Concepts",
+      "publisher": "U.S. Bureau of Labor Statistics",
+      "type": "official_statistics_methodology",
+      "url": "https://www.bls.gov/opub/hom/cpi/concepts.htm",
+      "last_verified_at": "2026-12-26",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "BLS CPI Handbook concepts section inspected for the index objective, sampling/collection period, monthly reference period, and cost-of-living limitations. Claim-level assessment is recorded separately in the Phase G support ledger; reachability is not a blanket claim-support or independence certification."
+    },
+    {
+      "id": "bea_gdp_methods",
+      "title": "GDP Release — Additional Information",
+      "publisher": "U.S. Bureau of Economic Analysis",
+      "type": "official_statistics_methodology",
+      "url": "https://www.bea.gov/news/gdp-release-additional-information",
+      "last_verified_at": "2026-12-26",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "BEA GDP release definitions and statistical conventions inspected for advance/second/third estimate sequence, revisions, annualized quarterly rates, and real versus nominal measures. Claim-level assessment is recorded separately in the Phase G support ledger; reachability is not a blanket claim-support or independence certification."
+    },
+    {
+      "id": "fred_alfred_api",
+      "title": "FRED API Real-Time Periods and ALFRED Vintages",
+      "publisher": "Federal Reserve Bank of St. Louis",
+      "type": "official_data_documentation",
+      "url": "https://fred.stlouisfed.org/docs/api/fred/realtime_period.html",
+      "last_verified_at": "2026-12-26",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "Federal Reserve Bank of St. Louis documentation on real-time periods, historical information availability, and retrieval of past vintages. Claim-level assessment is recorded separately in the Phase G support ledger; reachability is not a blanket claim-support or independence certification."
+    },
+    {
+      "id": "bis_fx_triennial",
+      "title": "Triennial Survey — Overview and Methodology",
+      "publisher": "Bank for International Settlements",
+      "type": "central_bank_statistics",
+      "url": "https://data.bis.org/topics/DER",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "bis_fx_execution",
+      "title": "The FX Trade Execution Landscape Through the Prism of the 2025 BIS Triennial Survey",
+      "publisher": "Bank for International Settlements",
+      "type": "central_bank_research",
+      "url": "https://www.bis.org/publications/qr-202512/fx-trade-execution-landscape-through-prism-2025-bis-triennial-survey",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "ecb_fx_reference_rates",
+      "title": "Euro Foreign Exchange Reference Rates",
+      "publisher": "European Central Bank",
+      "type": "central_bank_statistics",
+      "url": "https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "wgc_gold_market_primer",
+      "title": "Gold Market Primer: Market Size and Structure",
+      "publisher": "World Gold Council",
+      "type": "industry_research_methodology",
+      "url": "https://www.gold.org/goldhub/research/market-primer/gold-market-primer-market-size-and-structure",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "wgc_gold_etf_flows",
+      "title": "Gold ETF Holdings and Flows — Data and Methodology",
+      "publisher": "World Gold Council",
+      "type": "industry_data_methodology",
+      "url": "https://www.gold.org/goldhub/data/global-gold-backed-etf-holdings-and-flows",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "sec_edgar_apis",
+      "title": "EDGAR Application Programming Interfaces",
+      "publisher": "U.S. Securities and Exchange Commission",
+      "type": "regulator_primary_documentation",
+      "url": "https://www.sec.gov/search-filings/edgar-application-programming-interfaces",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "ici_etf_net_issuance",
+      "title": "Estimated ETF Net Issuance",
+      "publisher": "Investment Company Institute",
+      "type": "industry_statistics_methodology",
+      "url": "https://www.ici.org/research/stats/etf_flows",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "cftc_cot_reports",
+      "title": "About the Commitments of Traders Reports",
+      "publisher": "U.S. Commodity Futures Trading Commission",
+      "type": "regulator_primary_methodology",
+      "url": "https://www.cftc.gov/MarketReports/CommitmentsofTraders/AbouttheCOTReports/index.htm",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "imf_bpm6",
+      "title": "Balance of Payments and International Investment Position Manual, Sixth Edition",
+      "publisher": "International Monetary Fund",
+      "type": "international_official_methodology",
+      "url": "https://data.imf.org/-/media/iData/External-Storage/Documents/73FBCD5B6CDE4D289C60B9B0CAA40622/en/2-bpm6.pdf",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "bis_fx_turnover_2025",
+      "title": "OTC Foreign Exchange Turnover in April 2025",
+      "publisher": "Bank for International Settlements",
+      "type": "central_bank_statistics",
+      "url": "https://www.bis.org/publications/202509-commentary-otc-derivatives",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "bis_fx_swaps_basis",
+      "title": "The Basic Mechanics of FX Swaps and Cross-Currency Basis Swaps",
+      "publisher": "Bank for International Settlements",
+      "type": "central_bank_research",
+      "url": "https://www.bis.org/publications/basic-mechanics-fx-swaps-and-cross-currency-basis-swaps",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "bis_carry_trade_policy",
+      "title": "Monetary Policy Transmission to Exchange Rates: The Role of Currency Carry Trades",
+      "publisher": "Bank for International Settlements",
+      "type": "central_bank_research",
+      "url": "https://www.bis.org/publications/bulletin-124-monetary-policy-transmission-exchange-rates-role-currency-carry-trades",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "cfa_income_statement_analysis",
+      "title": "Analyzing Income Statements",
+      "publisher": "CFA Institute",
+      "type": "professional_education",
+      "url": "https://www.cfainstitute.org/insights/professional-learning/refresher-readings/2026/analyzing-income-statements",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "cfa_equity_valuation",
+      "title": "Equity Valuation: Applications and Processes",
+      "publisher": "CFA Institute",
+      "type": "professional_education",
+      "url": "https://www.cfainstitute.org/insights/professional-learning/refresher-readings/2026/equity-valuation-applications-and-processes",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "cfa_financial_reporting_quality",
+      "title": "Evaluating Quality of Financial Reports",
+      "publisher": "CFA Institute",
+      "type": "professional_education",
+      "url": "https://www.cfainstitute.org/insights/professional-learning/refresher-readings/2026/evaluating-quality-financial-reports",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "damodaran_cost_of_capital",
+      "title": "The Cost of Capital",
+      "publisher": "Aswath Damodaran, NYU Stern School of Business",
+      "type": "academic_valuation_method",
+      "url": "https://pages.stern.nyu.edu/~adamodar/pdfiles/papers/costofcapital.pdf",
+      "last_verified_at": "2026-12-25",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity only; not claim-level support or source-independence certification"
+    },
+    {
+      "id": "glassnode_entities_api",
+      "title": "Entities Metrics API Documentation",
+      "publisher": "Glassnode Documentation",
+      "type": "data_methodology",
+      "url": "https://docs.glassnode.com/basic-api/endpoints/entities",
+      "last_verified_at": "2026-12-26",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "Reviewed entity definitions, heuristic address clustering, and provider disclosure that entity-based history may be revised; reachability and page identity only."
+    },
+    {
+      "id": "glassnode_exchange_transparency",
+      "title": "Exchange Data Transparency Notice",
+      "publisher": "Glassnode Documentation",
+      "type": "data_methodology",
+      "url": "https://docs.glassnode.com/further-information/exchange-data-transparency-notice",
+      "last_verified_at": "2026-12-26",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "Reviewed address-label acquisition, incomplete coverage, lower-bound interpretation, retrospective revisions, and internal wallet reshuffling caveats; reachability and page identity only."
+    },
+    {
+      "id": "coinmetrics_asset_metrics",
+      "title": "Asset Metrics Overview",
+      "publisher": "Coin Metrics",
+      "type": "data_methodology",
+      "url": "https://github.com/coinmetrics/docs-website/blob/master/asset-metrics/asset-metrics-overview.md",
+      "last_verified_at": "2026-12-26",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "Reviewed daily UTC aggregation window, min_confirmations behavior for block-frequency metrics, and flash/reviewed/revised status fields; reachability and page identity only."
+    },
+    {
+      "id": "bitcoin_payment_processing",
+      "title": "Bitcoin Developer Guide: Payment Processing",
+      "publisher": "Bitcoin Developer Documentation",
+      "type": "protocol_documentation",
+      "url": "https://developer.bitcoin.org/devguide/payment_processing.html",
+      "last_verified_at": "2026-12-26",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity reviewed; Reviewed confirmation-count semantics and documented replacement risk for the most recent block; Bitcoin-specific protocol documentation only."
+    },
+    {
+      "id": "bitcoin_utxo_transactions",
+      "title": "Bitcoin Developer Guide: Transactions",
+      "publisher": "Bitcoin Developer Documentation",
+      "type": "protocol_documentation",
+      "url": "https://developer.bitcoin.org/devguide/transactions.html",
+      "last_verified_at": "2026-12-26",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity reviewed; inspected UTXO input/output and spend semantics. Bitcoin-specific protocol documentation."
+    },
+    {
+      "id": "ethereum_account_model",
+      "title": "Ethereum Accounts",
+      "publisher": "Ethereum.org",
+      "type": "protocol_documentation",
+      "url": "https://ethereum.org/developers/docs/accounts/",
+      "last_verified_at": "2026-12-26",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity reviewed; inspected EOA versus contract account types and account-state fields. Ethereum-specific protocol documentation."
+    },
+    {
+      "id": "solana_account_structure",
+      "title": "Solana Account Structure",
+      "publisher": "Solana Developer Documentation",
+      "type": "protocol_documentation",
+      "url": "https://solana.com/developers/docs/core/accounts/account-structure",
+      "last_verified_at": "2026-12-26",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity reviewed; inspected account address types, lamports/data/owner/executable fields, and program-derived addresses. Solana-specific protocol documentation."
+    },
+    {
+      "id": "coinmetrics_active_weekly_addresses",
+      "title": "Active Weekly Address Count (AdrAct7dCnt)",
+      "publisher": "Coin Metrics",
+      "type": "data_methodology",
+      "url": "https://github.com/coinmetrics/docs-website/blob/master/asset-metrics/addresses/adract7dcnt.md",
+      "last_verified_at": "2026-12-26",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity reviewed; inspected unique-address window, included ledger-change activities, failed-transaction handling for ETH, and interpretation caveats."
+    },
+    {
+      "id": "glassnode_active_addresses",
+      "title": "Addresses Metrics API Documentation",
+      "publisher": "Glassnode Documentation",
+      "type": "data_methodology",
+      "url": "https://docs.glassnode.com/basic-api/endpoints/addresses",
+      "last_verified_at": "2026-12-26",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity reviewed; inspected successful-transaction rule for active addresses and separate contract-call-inclusive metric."
+    },
+    {
+      "id": "coingecko_supply_methodology",
+      "title": "Cryptocurrency Data Methodology — Circulating Supply",
+      "publisher": "CoinGecko",
+      "type": "data_methodology",
+      "url": "https://www.coingecko.com/en/methodology",
+      "last_verified_at": "2026-12-26",
+      "verification_status": "reachable",
+      "verification_method": "direct_page_open",
+      "verification_scope": "URL reachability and page identity reviewed; inspected circulating-supply inputs, token-team verification, locked-address deductions, and market-cap calculation. Provider-specific methodology."
+    }
+  ],
+  "book_notes": [
+    {
+      "title": "Algorithmic Trading",
+      "author": "Ernest P. Chan",
+      "themes": [
+        "systematic research",
+        "backtesting",
+        "implementation"
+      ],
+      "note": "Practical framework for systematic hypotheses, validation, and implementation pitfalls."
+    },
+    {
+      "title": "Advances in Financial Machine Learning",
+      "author": "Marcos López de Prado",
+      "themes": [
+        "leakage control",
+        "purged validation",
+        "meta-labeling",
+        "backtest overfitting"
+      ],
+      "note": "Methods for financial ML validation, label overlap, and selection bias."
+    },
+    {
+      "title": "Trading Systems and Methods",
+      "author": "Perry J. Kaufman",
+      "themes": [
+        "strategy families",
+        "robustness",
+        "portfolio evaluation"
+      ],
+      "note": "Broad reference for systematic strategy design and evaluation."
+    },
+    {
+      "title": "The Art and Science of Technical Analysis",
+      "author": "Adam Grimes",
+      "themes": [
+        "market structure",
+        "trend",
+        "range"
+      ],
+      "note": "Useful framing for forming and testing price-action hypotheses."
+    },
+    {
+      "title": "Trading in the Zone",
+      "author": "Mark Douglas",
+      "themes": [
+        "process discipline",
+        "uncertainty",
+        "behavior"
+      ],
+      "note": "Behavioral/process reference; not evidence of predictive edge."
+    },
+    {
+      "title": "Systematic Trading",
+      "author": "Robert Carver",
+      "themes": [
+        "forecast design",
+        "position sizing",
+        "portfolio diversification",
+        "trading costs",
+        "avoiding overtrading"
+      ],
+      "note": "Practitioner framework from a former AHL portfolio manager; useful for simple rules, realistic cost assumptions, risk sizing, and avoiding excessive complexity. It is a methodology reference, not a source of guaranteed profitable signals."
+    }
+  ],
+  "updated_at": "2026-12-26"
+}

@@ -49,3 +49,9 @@ data/
 /.pytest_tmp2/
 /pytest-temp-portfolio-p2/
 reports/
+
+/test-artifacts/archived-temp/
+
+# Per-project Python temporary files
+/temp/
+/tmp/
