@@ -212,3 +212,70 @@ def test_phase_f_opt_in_collector_batch_flows_into_phase_j_without_live_network(
     assert record["point_in_time_verified"] is False
     assert len(load_source_vintage_registry(registry, artifact_root=root)) == 1
     assert not list(tmp_path.rglob("*.sqlite"))
+
+
+
+def test_gateio_adapter_concurrent_revisions_chain_atomically(tmp_path):
+    import threading
+    import time
+
+    root, registry = tmp_path / "objects", tmp_path / "vintages.jsonl"
+    worker_count = 3
+    batches = [
+        make_batch(
+            raw=json.dumps([{"t": 1760000000, "r": f"0.000{idx + 1}"}]).encode("utf-8"),
+            fetched_at=datetime.now(timezone.utc),
+        )
+        for idx in range(worker_count)
+    ]
+
+    barrier = threading.Barrier(worker_count)
+    errors = []
+
+    def worker(idx, batch):
+        try:
+            barrier.wait(timeout=10)
+            time.sleep(0.005 * idx)
+            capture_gateio_funding_source_batch(
+                batch, artifact_root=root, registry_path=registry
+            )
+        except Exception as exc:  # pragma: no cover - asserted empty below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(i, b)) for i, b in enumerate(batches)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+
+    assert errors == []
+    loaded = load_source_vintage_registry(registry, artifact_root=root)
+    assert len(loaded) == worker_count
+    assert loaded[0]["revision_of"] is None
+    for prev, curr in zip(loaded, loaded[1:]):
+        assert curr["logical_record_id"] == prev["logical_record_id"]
+        assert curr["revision_of"] == prev["version_id"]
+
+
+def test_gateio_adapter_rejects_bool_limit_and_tampered_existing_artifact(tmp_path):
+    batch = make_batch(params_override={
+        "contract": "BTC_USDT",
+        "limit": True,
+        "from": 1759990000,
+        "to": 1760010000,
+    })
+    with pytest.raises(ValueError, match="request limit"):
+        capture_gateio_funding_source_batch(
+            batch, artifact_root=tmp_path / "objects", registry_path=tmp_path / "vintages.jsonl"
+        )
+
+    good_batch = make_batch()
+    root, registry = tmp_path / "objects", tmp_path / "vintages.jsonl"
+    captured = capture_gateio_funding_source_batch(
+        good_batch, artifact_root=root, registry_path=registry
+    )
+    (root / captured["record"]["artifact_path"]).write_bytes(b"tampered")
+    with pytest.raises(ValueError, match="artifact integrity failed"):
+        capture_gateio_funding_source_batch(
+            good_batch, artifact_root=root, registry_path=registry
+        )

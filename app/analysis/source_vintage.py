@@ -8,11 +8,13 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import errno
 import json
 import os
 from pathlib import Path
 import re
 import tempfile
+import time
 from typing import Any, Iterator
 
 from app.analysis.snapshot_provenance import _aware_timestamp, _canonical, _sha256
@@ -30,13 +32,16 @@ def _lock(path: Path) -> Iterator[None]:
     try:
         if os.name == "nt":
             import msvcrt
-            handle.seek(0)
-            if handle.read(1) == b"":
+            deadline = time.monotonic() + 30.0
+            while True:
                 handle.seek(0)
-                handle.write(b"0")
-                handle.flush()
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+                try:
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError as exc:
+                    if exc.errno not in (errno.EACCES, errno.EDEADLK) or time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.01)
             try:
                 yield
             finally:
@@ -66,15 +71,13 @@ def _safe_registry(path: str | Path) -> Path:
     return result
 
 
-def load_source_vintage_registry(
-    registry_path: str | Path = DEFAULT_REGISTRY,
+def _load_source_vintage_registry_unlocked(
+    registry: Path,
     *,
-    artifact_root: str | Path = DEFAULT_ARTIFACT_ROOT,
+    root: Path,
     verify_artifacts: bool = True,
 ) -> list[dict[str, Any]]:
-    """Validate the full append-only hash chain and, by default, every stored object."""
-    registry = _safe_registry(registry_path)
-    root = Path(artifact_root).resolve()
+    """Validate the full append-only hash chain without acquiring the registry lock."""
     if not registry.exists():
         return []
     raw_bytes = registry.read_bytes()
@@ -225,6 +228,23 @@ def load_source_vintage_registry(
     return records
 
 
+def load_source_vintage_registry(
+    registry_path: str | Path = DEFAULT_REGISTRY,
+    *,
+    artifact_root: str | Path = DEFAULT_ARTIFACT_ROOT,
+    verify_artifacts: bool = True,
+) -> list[dict[str, Any]]:
+    """Validate the full append-only hash chain and, by default, every stored object."""
+    registry = _safe_registry(registry_path)
+    root = Path(artifact_root).resolve()
+    if not registry.exists():
+        return []
+    with _lock(registry):
+        return _load_source_vintage_registry_unlocked(
+            registry, root=root, verify_artifacts=verify_artifacts
+        )
+
+
 def capture_source_vintage(
     source_file: str | Path,
     *,
@@ -240,10 +260,15 @@ def capture_source_vintage(
     published_at_utc: str | None = None,
     collector_fetched_at_utc: str | None = None,
     revision_of: str | None = None,
+    revision_of_latest: bool = False,
     artifact_root: str | Path = DEFAULT_ARTIFACT_ROOT,
     registry_path: str | Path = DEFAULT_REGISTRY,
 ) -> dict[str, Any]:
     """Capture exact bytes now; never accepts a caller-supplied first-seen timestamp."""
+    if not isinstance(revision_of_latest, bool):
+        raise ValueError("revision_of_latest must be a boolean")
+    if revision_of is not None and revision_of_latest:
+        raise ValueError("revision_of and revision_of_latest are mutually exclusive")
     source = Path(source_file).resolve()
     if not source.is_file():
         raise FileNotFoundError(source)
@@ -269,20 +294,26 @@ def capture_source_vintage(
     payload = source.read_bytes()
     digest = _sha256(payload)
     size = len(payload)
-    root = Path(artifact_root).resolve()
     registry = _safe_registry(registry_path)
     object_rel = Path("objects") / f"{digest}.bin"
-    object_path = root / object_rel
-    root.mkdir(parents=True, exist_ok=True)
-    try:
-        object_path.resolve().relative_to(root)
-    except ValueError as exc:
-        raise ValueError("content-addressed artifact path escapes artifact root") from exc
 
     with _lock(registry):
-        records = load_source_vintage_registry(registry, artifact_root=root)
+        root_input = Path(artifact_root)
+        root_input.mkdir(parents=True, exist_ok=True)
+        root = root_input.resolve()
+        object_path = root / object_rel
+        try:
+            object_path.resolve().relative_to(root)
+        except ValueError as exc:
+            raise ValueError("content-addressed artifact path escapes artifact root") from exc
+        records = _load_source_vintage_registry_unlocked(registry, root=root)
         logical_records = [r for r in records if r["logical_record_id"] == logical_record_id]
         latest = logical_records[-1] if logical_records else None
+        effective_revision_of = (
+            (latest["version_id"] if latest else None)
+            if revision_of_latest
+            else revision_of
+        )
         if latest and latest["sha256"] == digest:
             same = all(latest.get(key) == value for key, value in {
                 "provider": provider, "source_endpoint": source_endpoint,
@@ -295,10 +326,10 @@ def capture_source_vintage(
                 collector_fetched_at_utc is None
                 or latest.get("collector_fetched_at_utc") is not None
             )
-            if same and collector_metadata_complete and revision_of in (None, latest["version_id"]):
+            if same and collector_metadata_complete and effective_revision_of in (None, latest["version_id"]):
                 return latest
         expected_parent = latest["version_id"] if latest else None
-        if revision_of != expected_parent:
+        if effective_revision_of != expected_parent:
             raise ValueError(
                 "revision_of must equal the latest version_id for this logical_record_id "
                 f"(expected {expected_parent!r})"

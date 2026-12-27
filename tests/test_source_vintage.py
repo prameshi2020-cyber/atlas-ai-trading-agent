@@ -344,3 +344,99 @@ def test_collector_fetched_time_cannot_be_future_dated(tmp_path):
             artifact_root=tmp_path / "objects",
             registry_path=tmp_path / "vintages.jsonl",
         )
+
+
+
+def test_revision_of_latest_links_atomically_and_rejects_mutual_exclusion(tmp_path):
+    source = tmp_path / "response.json"
+    root, registry = tmp_path / "objects", tmp_path / "vintages.jsonl"
+    source.write_text('{"v":1}', encoding="utf-8")
+    first = capture_source_vintage(
+        source, logical_record_id="atomic-series", provider="ExampleFeed",
+        source_endpoint="/v1/ohlcv", instrument="BTCUSDT", timeframe="1h",
+        retrieval_tool="atlas-test", retrieval_version="1",
+        request_fingerprint="req-1", revision_of_latest=True,
+        artifact_root=root, registry_path=registry,
+    )
+    assert first["revision_of"] is None
+
+    source.write_text('{"v":2}', encoding="utf-8")
+    second = capture_source_vintage(
+        source, logical_record_id="atomic-series", provider="ExampleFeed",
+        source_endpoint="/v1/ohlcv", instrument="BTCUSDT", timeframe="1h",
+        retrieval_tool="atlas-test", retrieval_version="1",
+        request_fingerprint="req-1", revision_of_latest=True,
+        artifact_root=root, registry_path=registry,
+    )
+    assert second["revision_of"] == first["version_id"]
+
+    with pytest.raises(ValueError, match="mutually exclusive"):
+        capture_source_vintage(
+            source, logical_record_id="atomic-series", provider="ExampleFeed",
+            source_endpoint="/v1/ohlcv", instrument="BTCUSDT", timeframe="1h",
+            retrieval_tool="atlas-test", retrieval_version="1",
+            request_fingerprint="req-1", revision_of=second["version_id"],
+            revision_of_latest=True, artifact_root=root, registry_path=registry,
+        )
+
+    with pytest.raises(ValueError, match="boolean"):
+        capture_source_vintage(
+            source, logical_record_id="atomic-series", provider="ExampleFeed",
+            source_endpoint="/v1/ohlcv", instrument="BTCUSDT", timeframe="1h",
+            retrieval_tool="atlas-test", retrieval_version="1",
+            request_fingerprint="req-1", revision_of_latest=1,  # type: ignore[arg-type]
+            artifact_root=root, registry_path=registry,
+        )
+
+
+def test_source_vintage_registry_rejects_market_feed_sqlite(tmp_path):
+    with pytest.raises(ValueError, match="dedicated .jsonl"):
+        load_source_vintage_registry(tmp_path / "market_feed.sqlite")
+
+
+def test_concurrent_captures_with_revision_of_latest_are_serialized(tmp_path):
+    import threading
+    import time
+
+    root, registry = tmp_path / "objects", tmp_path / "vintages.jsonl"
+    worker_count = 4
+    sources = []
+    for idx in range(worker_count):
+        src = tmp_path / f"payload-{idx}.json"
+        src.write_text(json.dumps({"seq": idx}), encoding="utf-8")
+        sources.append(src)
+
+    barrier = threading.Barrier(worker_count)
+    errors = []
+    results = []
+    results_lock = threading.Lock()
+
+    def worker(idx, src):
+        try:
+            barrier.wait(timeout=10)
+            time.sleep(0.005 * idx)
+            rec = capture_source_vintage(
+                src, logical_record_id="concurrent-atomic", provider="ExampleFeed",
+                source_endpoint="/v1/ohlcv", instrument="BTCUSDT", timeframe="1h",
+                retrieval_tool="atlas-test", retrieval_version="1",
+                request_fingerprint="req-concurrent", revision_of_latest=True,
+                artifact_root=root, registry_path=registry,
+            )
+            with results_lock:
+                results.append(rec)
+        except Exception as exc:  # pragma: no cover - asserted empty below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(i, s)) for i, s in enumerate(sources)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+
+    assert errors == []
+    assert len(results) == worker_count
+    loaded = load_source_vintage_registry(registry, artifact_root=root)
+    assert len(loaded) == worker_count
+    assert loaded[0]["revision_of"] is None
+    for prev, curr in zip(loaded, loaded[1:]):
+        assert curr["revision_of"] == prev["version_id"]

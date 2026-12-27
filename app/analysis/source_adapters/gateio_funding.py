@@ -19,7 +19,6 @@ from app.analysis.source_vintage import (
     DEFAULT_ARTIFACT_ROOT,
     DEFAULT_REGISTRY,
     capture_source_vintage,
-    load_source_vintage_registry,
 )
 from app.market.funding_history import normalize_funding_rows
 from app.market.funding_provenance import (
@@ -156,14 +155,6 @@ def capture_gateio_funding_source_batch(
     function only validates and transfers its exact raw response bytes.
     """
     symbol, logical_id, params, raw_response, fetched_at, request_fingerprint = _validate_batch(batch)
-    registry_records = load_source_vintage_registry(
-        registry_path, artifact_root=artifact_root
-    )
-    previous = [
-        record for record in registry_records
-        if record.get("logical_record_id") == logical_id
-    ]
-    revision_of = previous[-1]["version_id"] if previous else None
 
     with tempfile.TemporaryDirectory(prefix="atlas-gateio-source-") as temp_dir:
         raw_file = Path(temp_dir) / "funding-response.json"
@@ -179,7 +170,7 @@ def capture_gateio_funding_source_batch(
             retrieval_version=_RETRIEVAL_VERSION,
             request_fingerprint=request_fingerprint,
             collector_fetched_at_utc=fetched_at,
-            revision_of=revision_of,
+            revision_of_latest=True,
             artifact_root=artifact_root,
             registry_path=registry_path,
         )
