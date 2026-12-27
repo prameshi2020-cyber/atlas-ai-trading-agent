@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 
 import pytest
@@ -153,3 +154,39 @@ def test_registry_requires_timezone_aware_provider_timestamp(tmp_path):
     with pytest.raises(ValueError, match="timezone offset"):
         capture(source, tmp_path / "objects", tmp_path / "vintages.jsonl",
                 published="2025-01-01T00:00:00")
+
+
+
+def _rehash_record(record):
+    body = {key: value for key, value in record.items() if key != "record_hash"}
+    record["record_hash"] = hashlib.sha256(
+        json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
+    ).hexdigest()
+
+
+@pytest.mark.parametrize(
+    ("mutation", "message"),
+    [
+        (lambda record: record.update(record_version=2), "unsupported record_version"),
+        (lambda record: record.update(version_id="sv-" + "0" * 24), "does not match immutable identity"),
+        (lambda record: record.update(point_in_time_verified=True), "must remain false"),
+        (lambda record: record.update(availability_status="HISTORICAL_VERIFIED"), "availability_status"),
+        (lambda record: record.update(artifact_path="../outside.bin"), "artifact path does not match"),
+        (lambda record: record.update(size_bytes=-1), "size_bytes"),
+        (lambda record: record.pop("request_fingerprint"), "missing fields"),
+        (lambda record: record.update(publication_timestamp_status="VERIFIED"), "publication timestamp status mismatch"),
+    ],
+)
+def test_source_vintage_loader_rejects_invalid_schema_and_false_provenance_claims(
+    tmp_path, mutation, message
+):
+    source = tmp_path / "response.json"
+    source.write_text('{"close":100}', encoding="utf-8")
+    root, registry = tmp_path / "objects", tmp_path / "vintages.jsonl"
+    capture(source, root, registry)
+    record = json.loads(registry.read_text(encoding="utf-8"))
+    mutation(record)
+    _rehash_record(record)
+    registry.write_text(json.dumps(record, separators=(",", ":")) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=message):
+        load_source_vintage_registry(registry, artifact_root=root)

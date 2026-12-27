@@ -13,7 +13,9 @@ from datetime import datetime, timezone
 import hashlib
 import io
 import json
+import math
 import os
+import re
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -61,6 +63,16 @@ def _csv_metadata(file_bytes: bytes, filename: str) -> dict[str, Any]:
             raise ValueError(f"{filename}:{line} timestamp is not strictly increasing")
         previous = stamp
         timestamps.append(stamp)
+        for field in ("open", "high", "low", "close", "volume"):
+            raw_value = row.get(field)
+            if raw_value is None or not str(raw_value).strip():
+                raise ValueError(f"{filename}:{line} {field} must be non-empty")
+            try:
+                numeric_value = float(raw_value)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"{filename}:{line} {field} must be numeric") from exc
+            if not math.isfinite(numeric_value):
+                raise ValueError(f"{filename}:{line} {field} must be finite")
     if not timestamps:
         raise ValueError(f"{filename} contains no data rows")
     return {
@@ -125,6 +137,29 @@ def load_snapshot_registry(registry_path: str | Path = DEFAULT_REGISTRY) -> list
             raise ValueError(f"snapshot registry line {line_number} is invalid JSON") from exc
         if not isinstance(record, dict):
             raise ValueError(f"snapshot registry line {line_number} must be an object")
+        if type(record.get("record_version")) is not int or record["record_version"] != 1:
+            raise ValueError(f"snapshot registry line {line_number} has an unsupported record_version")
+        missing_fields = [field for field in _IMMUTABLE_FIELDS if field not in record]
+        if missing_fields:
+            raise ValueError(
+                f"snapshot registry line {line_number} is missing immutable fields: {', '.join(missing_fields)}"
+            )
+        for field in ("snapshot_id", "relative_path", "symbol", "timeframe", "source", "capture_tool", "capture_version"):
+            if not isinstance(record[field], str) or not record[field].strip():
+                raise ValueError(f"snapshot registry line {line_number} has invalid {field}")
+        for field in ("sha256", "schema_sha256"):
+            if not isinstance(record[field], str) or re.fullmatch(r"[0-9a-f]{64}", record[field]) is None:
+                raise ValueError(f"snapshot registry line {line_number} has invalid {field}")
+        if type(record["size_bytes"]) is not int or record["size_bytes"] < 0:
+            raise ValueError(f"snapshot registry line {line_number} has invalid size_bytes")
+        if type(record["row_count"]) is not int or record["row_count"] <= 0:
+            raise ValueError(f"snapshot registry line {line_number} has invalid row_count")
+        if Path(record["relative_path"]).is_absolute() or ".." in Path(record["relative_path"]).parts:
+            raise ValueError(f"snapshot registry line {line_number} has unsafe relative_path")
+        start_at = _aware_timestamp(str(record.get("start_at", "")), label=f"line {line_number} start_at")
+        end_at = _aware_timestamp(str(record.get("end_at", "")), label=f"line {line_number} end_at")
+        if end_at < start_at:
+            raise ValueError(f"snapshot registry line {line_number} has end_at before start_at")
         digest = record.get("record_hash")
         body = {key: value for key, value in record.items() if key != "record_hash"}
         if body.get("previous_record_hash") != previous_hash or digest != _sha256(_canonical(body)):

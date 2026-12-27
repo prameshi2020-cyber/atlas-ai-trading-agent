@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import tempfile
 from typing import Any, Iterator
@@ -95,9 +96,78 @@ def load_source_vintage_registry(
             raise ValueError(f"source-vintage registry line {line_number} is invalid JSON") from exc
         if not isinstance(record, dict):
             raise ValueError(f"source-vintage registry line {line_number} must be an object")
+        required_fields = (
+            "record_version", "version_id", "logical_record_id", "sha256",
+            "provider", "source_endpoint", "instrument", "timeframe",
+            "source_version_id", "published_at_utc", "retrieval_tool",
+            "retrieval_version", "request_fingerprint", "revision_of",
+            "artifact_path", "size_bytes", "first_seen_at_utc",
+            "publication_timestamp_status", "availability_status",
+            "point_in_time_verified", "previous_record_hash", "record_hash",
+        )
+        missing_fields = [field for field in required_fields if field not in record]
+        if missing_fields:
+            raise ValueError(
+                f"source-vintage registry line {line_number} is missing fields: {', '.join(missing_fields)}"
+            )
+        extra_fields = sorted(set(record) - set(required_fields))
+        if extra_fields:
+            raise ValueError(
+                f"source-vintage registry line {line_number} has unknown fields: {', '.join(extra_fields)}"
+            )
+        if type(record["record_version"]) is not int or record["record_version"] != 1:
+            raise ValueError(f"source-vintage unsupported record_version at line {line_number}")
+        for field in (
+            "version_id", "logical_record_id", "provider", "source_endpoint",
+            "instrument", "timeframe", "retrieval_tool", "retrieval_version",
+            "request_fingerprint", "artifact_path",
+        ):
+            if not isinstance(record[field], str) or not record[field].strip():
+                raise ValueError(f"source-vintage invalid {field} at line {line_number}")
+        for field in ("sha256", "record_hash", "previous_record_hash"):
+            if not isinstance(record[field], str) or re.fullmatch(r"[0-9a-f]{64}", record[field]) is None:
+                raise ValueError(f"source-vintage invalid {field} at line {line_number}")
+        if re.fullmatch(r"sv-[0-9a-f]{24}", record["version_id"]) is None:
+            raise ValueError(f"source-vintage invalid version_id at line {line_number}")
+        if record["instrument"] != record["instrument"].upper():
+            raise ValueError(f"source-vintage instrument must be uppercase at line {line_number}")
+        if record["published_at_utc"] is not None and not isinstance(record["published_at_utc"], str):
+            raise ValueError(f"source-vintage invalid published_at_utc at line {line_number}")
+        if type(record["size_bytes"]) is not int or record["size_bytes"] < 0:
+            raise ValueError(f"source-vintage invalid size_bytes at line {line_number}")
+        if record["point_in_time_verified"] is not False:
+            raise ValueError(f"source-vintage point_in_time_verified must remain false at line {line_number}")
+        if record["availability_status"] != "LOCAL_CAPTURE_OBSERVED":
+            raise ValueError(f"source-vintage invalid availability_status at line {line_number}")
+        expected_publication_status = (
+            "PROVIDER_DECLARED_UNVERIFIED" if record["published_at_utc"] is not None else "NOT_PROVIDED"
+        )
+        if record["publication_timestamp_status"] != expected_publication_status:
+            raise ValueError(f"source-vintage publication timestamp status mismatch at line {line_number}")
+        if record["source_version_id"] is not None and (
+            not isinstance(record["source_version_id"], str) or not record["source_version_id"].strip()
+        ):
+            raise ValueError(f"source-vintage invalid source_version_id at line {line_number}")
+        if record["revision_of"] is not None and (
+            not isinstance(record["revision_of"], str) or not record["revision_of"].strip()
+        ):
+            raise ValueError(f"source-vintage invalid revision_of at line {line_number}")
+        expected_artifact_path = (Path("objects") / f"{record['sha256']}.bin").as_posix()
+        if record["artifact_path"].replace("\\", "/") != expected_artifact_path:
+            raise ValueError(f"source-vintage artifact path does not match content hash at line {line_number}")
         body = {key: value for key, value in record.items() if key != "record_hash"}
         if record.get("previous_record_hash") != previous_hash or record.get("record_hash") != _sha256(_canonical(body)):
             raise ValueError(f"source-vintage hash chain failed at line {line_number}")
+        identity_fields = (
+            "logical_record_id", "sha256", "provider", "source_endpoint",
+            "instrument", "timeframe", "source_version_id", "published_at_utc",
+            "retrieval_tool", "retrieval_version", "request_fingerprint", "revision_of",
+        )
+        expected_version_id = "sv-" + _sha256(
+            _canonical({field: record[field] for field in identity_fields})
+        )[:24]
+        if record["version_id"] != expected_version_id:
+            raise ValueError(f"source-vintage version_id does not match immutable identity at line {line_number}")
         version_id = record.get("version_id")
         logical_id = record.get("logical_record_id")
         if not isinstance(version_id, str) or not version_id or version_id in versions:

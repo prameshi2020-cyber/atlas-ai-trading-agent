@@ -35,9 +35,10 @@ Thumbs.db
 .mypy_cache/
 .ruff_cache/
 
-# Temporary files
+# Temporary files and inter-process lock sidecars
 *.tmp
 *.temp
+*.lock
 
 # Local data
 data/

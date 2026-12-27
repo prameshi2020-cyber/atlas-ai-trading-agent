@@ -45,7 +45,7 @@ Use `load_source_vintage_registry()` followed by `resolve_source_vintage_as_of(r
 ## Revision and integrity rules
 
 - A logical record's first version has no parent. Every later version must name the current latest `version_id` in `revision_of`.
-- Version records are append-only and hash-chained. The artifact store is content-addressed and immutable by convention; modified/missing bytes fail closed.
+- Version records are append-only and hash-chained. The loader enforces record version 1, an exact required-field schema, identity-derived version IDs, provenance status invariants, and a content-addressed artifact path; modified/missing bytes fail closed.
 - Re-importing identical bytes and metadata is idempotent. A changed version requires explicit revision linkage.
 - Hash chains are tamper-evident, not tamper-proof against an administrator able to rewrite the ledger and its history.
 - Provider labels, source version IDs, request fingerprints, and publication timestamps are declarations unless separately authenticated.

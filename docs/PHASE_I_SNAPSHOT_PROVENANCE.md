@@ -16,7 +16,7 @@ Each record includes:
 - Canonical project-relative CSV path, SHA-256 of exact file bytes, byte size, row count, UTC timestamp range, and schema fingerprint.
 - `registered_at_utc`, `previous_record_hash`, and `record_hash`.
 
-The writer uses a process lock, validates the existing chain before appending, flushes and fsyncs the appended record, and refuses malformed or tampered ledgers. Re-registering the same ID with identical immutable metadata is idempotent; reusing an ID for changed bytes or metadata fails. There is no update/delete API.
+The writer uses a process lock, validates the existing chain before appending, flushes and fsyncs the appended record, and refuses malformed or tampered ledgers. CSV registration requires strictly increasing timezone-aware timestamps and non-empty, numeric, finite OHLCV values. Registry loading enforces `record_version=1`, all immutable fields, lowercase 64-character SHA-256 values, non-negative byte size, positive row count, valid UTC ranges, and safe relative paths before accepting the hash chain. Re-registering the same ID with identical immutable metadata is idempotent; reusing an ID for changed bytes or metadata fails. There is no update/delete API.
 
 ## Register a local snapshot
 
@@ -41,7 +41,7 @@ The default ledger is `data\research_snapshot_registry.jsonl`. Use a new snapsho
 .venv\Scripts\python.exe scripts\run_phase_h_integration.py
 ```
 
-The builder verifies the complete hash chain and matches the BTC evidence file by exact relative path, symbol, timeframe, SHA-256, and byte size. If no exact record matches, it falls back to the legacy filesystem mtime field but explicitly labels it as unverified; mtime is not provenance. When a record matches, the registry's `registered_at_utc` is used as the project-local observed/available time and the record ID/hash are included in the source description.
+The builder verifies the complete hash chain and matches every selected symbol CSV independently by exact relative path, symbol, timeframe, SHA-256, and byte size. The BTC evidence dataset uses its matching registration timestamp and record ID/hash in the source description. Each symbol's `comparability.price_history.<SYMBOL>.snapshot_provenance` also carries its match status, snapshot ID, record hash, registration time, byte hash, and size. If no exact record matches, that symbol is explicitly marked `UNREGISTERED_LOCAL_ARCHIVE`; the BTC evidence section retains the legacy filesystem mtime field only for schema compatibility and labels it as unverified. Mtime is not provenance. Each source CSV is read once per manifest build; the same immutable byte buffer supplies parsing, hashing, and size checks.
 
 Even with a matching record, the builder deliberately leaves `point_in_time_verified=false` and `source_verification=unknown`. H1 and the overall Phase H report therefore remain blocked until genuine upstream source/vintage evidence, historical system-availability evidence, and the required study design are supplied. Do not flip these flags manually.
 

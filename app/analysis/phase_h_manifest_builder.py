@@ -10,6 +10,7 @@ import argparse
 import csv
 from datetime import datetime, timezone
 import hashlib
+import io
 import json
 import math
 from pathlib import Path
@@ -26,12 +27,14 @@ DEFAULT_OUTPUT = ROOT / "reports" / "research" / "phase_h_input_latest.json"
 DEFAULT_SYMBOLS = ("BTCUSDT", "ETHUSDT", "SOLUSDT", "PAXGUSDT")
 
 
-def _load_ohlcv(path: Path) -> tuple[list[datetime], list[float], int, int, float]:
+def _load_ohlcv(path: Path) -> tuple[list[datetime], list[float], int, int, float, bytes]:
     timestamps: list[datetime] = []
     closes: list[float] = []
     missing = 0
     cells = 0
-    with path.open("r", encoding="utf-8-sig", newline="") as handle:
+    file_bytes = path.read_bytes()
+    decoded = file_bytes.decode("utf-8-sig")
+    with io.StringIO(decoded, newline="") as handle:
         reader = csv.DictReader(handle)
         required = {"timestamp", "open", "high", "low", "close", "volume"}
         if not required.issubset(set(reader.fieldnames or [])):
@@ -69,13 +72,12 @@ def _load_ohlcv(path: Path) -> tuple[list[datetime], list[float], int, int, floa
     if len(set(timestamps)) != len(timestamps):
         raise ValueError(f"{path.name} has duplicate timestamps")
     missing_ratio = missing / cells if cells else 1.0
-    return timestamps, closes, 0, out_of_order, missing_ratio
+    return timestamps, closes, 0, out_of_order, missing_ratio, file_bytes
 
 
 def _lineage(path: Path, symbol: str, timestamps: list[datetime],
-             closes: list[float], missing_ratio: float,
+             closes: list[float], missing_ratio: float, file_bytes: bytes,
              registered_snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
-    file_bytes = path.read_bytes()
     digest = hashlib.sha256(file_bytes).hexdigest()
     if registered_snapshot is not None:
         retrieved = datetime.fromisoformat(registered_snapshot["registered_at_utc"])
@@ -177,29 +179,31 @@ def build_local_ohlcv_manifest(
         raise ValueError("at least two unique symbols are required")
     if "BTCUSDT" not in normalized:
         raise ValueError("BTCUSDT must be included because the evidence and uncertainty sections are BTC-specific")
-    loaded: dict[str, tuple[list[datetime], list[float], Path, float]] = {}
+    loaded: dict[str, tuple[list[datetime], list[float], Path, float, bytes]] = {}
     for symbol in normalized:
         path = root / f"{symbol}_1h.csv"
         if not path.is_file():
             raise FileNotFoundError(f"required local OHLCV file is missing: {path.name}")
-        timestamps, closes, _, _, missing = _load_ohlcv(path)
-        loaded[symbol] = (timestamps, closes, path, missing)
+        timestamps, closes, _, _, missing, file_bytes = _load_ohlcv(path)
+        loaded[symbol] = (timestamps, closes, path, missing, file_bytes)
 
-    btc_timestamps, btc_closes, btc_path, btc_missing = loaded["BTCUSDT"]
-    evidence_parts, returns = _descriptive_outcome(btc_timestamps, btc_closes)
-    registered_snapshot = None
-    if snapshot_registry_path is not None:
-        registry_records = load_snapshot_registry(snapshot_registry_path)
-        registered_snapshot = find_registered_snapshot(
+    registry_records = load_snapshot_registry(snapshot_registry_path) if snapshot_registry_path is not None else []
+    registered_by_symbol: dict[str, dict[str, Any] | None] = {}
+    for symbol, (_, _, path, _, file_bytes) in loaded.items():
+        registered_by_symbol[symbol] = find_registered_snapshot(
             registry_records,
-            relative_path=btc_path.resolve().relative_to(root).as_posix(),
-            symbol="BTCUSDT", timeframe="1h",
-            sha256=hashlib.sha256(btc_path.read_bytes()).hexdigest(),
-            size_bytes=btc_path.stat().st_size,
+            relative_path=path.resolve().relative_to(root).as_posix(),
+            symbol=symbol, timeframe="1h",
+            sha256=hashlib.sha256(file_bytes).hexdigest(),
+            size_bytes=len(file_bytes),
         )
+
+    btc_timestamps, btc_closes, btc_path, btc_missing, btc_bytes = loaded["BTCUSDT"]
+    evidence_parts, returns = _descriptive_outcome(btc_timestamps, btc_closes)
+    registered_snapshot = registered_by_symbol["BTCUSDT"]
     evidence = {
         "dataset": _lineage(
-            btc_path, "BTCUSDT", btc_timestamps, btc_closes, btc_missing,
+            btc_path, "BTCUSDT", btc_timestamps, btc_closes, btc_missing, btc_bytes,
             registered_snapshot=registered_snapshot,
         ),
         "design": evidence_parts["design"],
@@ -208,7 +212,7 @@ def build_local_ohlcv_manifest(
 
     conventions = []
     price_history: dict[str, Any] = {}
-    for symbol, (timestamps, closes, _, _) in loaded.items():
+    for symbol, (timestamps, closes, _, _, file_bytes) in loaded.items():
         conventions.append({
             "symbol": symbol,
             "asset_class": "GOLD" if symbol.startswith("PAXG") else "CRYPTO",
@@ -221,9 +225,19 @@ def build_local_ohlcv_manifest(
             "active_weekdays": [0, 1, 2, 3, 4, 5, 6],
             "quoted_quantity": 1.0,
         })
+        snapshot = registered_by_symbol[symbol]
         price_history[symbol] = {
             "timestamps": [item.isoformat() for item in timestamps],
             "closes": closes,
+            "snapshot_provenance": {
+                "status": "REGISTERED_LOCAL_OBSERVATION" if snapshot else "UNREGISTERED_LOCAL_ARCHIVE",
+                "snapshot_id": snapshot["snapshot_id"] if snapshot else None,
+                "record_hash": snapshot["record_hash"] if snapshot else None,
+                "registered_at_utc": snapshot["registered_at_utc"] if snapshot else None,
+                "sha256": hashlib.sha256(file_bytes).hexdigest(),
+                "size_bytes": len(file_bytes),
+                "point_in_time_verified": False,
+            },
         }
 
     return {

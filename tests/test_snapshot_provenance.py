@@ -119,3 +119,55 @@ def test_registry_rejects_unterminated_tail_record(tmp_path):
     registry.write_bytes(b'{"record_version":1}')
     with pytest.raises(ValueError, match="incomplete record"):
         load_snapshot_registry(registry)
+
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("open", "", "non-empty"),
+        ("high", "not-a-number", "numeric"),
+        ("low", "NaN", "finite"),
+        ("close", "Infinity", "finite"),
+        ("volume", "-Infinity", "finite"),
+    ],
+)
+def test_registration_rejects_empty_nonnumeric_and_nonfinite_ohlcv(tmp_path, field, value, message):
+    root = tmp_path / "data"
+    root.mkdir()
+    source = root / "BTCUSDT_1h.csv"
+    values = {"open": "1", "high": "2", "low": "0.5", "close": "1.5", "volume": "10"}
+    values[field] = value
+    source.write_text(
+        "timestamp,open,high,low,close,volume\n"
+        f"2025-01-01T00:00:00+00:00,{values['open']},{values['high']},"
+        f"{values['low']},{values['close']},{values['volume']}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match=message):
+        register(source, root, tmp_path / "registry.jsonl")
+
+
+@pytest.mark.parametrize(
+    ("mutation", "message"),
+    [
+        (lambda record: record.update(record_version=2), "record_version"),
+        (lambda record: record.update(sha256="z" * 64), "sha256"),
+        (lambda record: record.update(size_bytes=-1), "size_bytes"),
+        (lambda record: record.update(size_bytes=True), "size_bytes"),
+        (lambda record: record.update(row_count=0), "row_count"),
+        (lambda record: record.pop("capture_version"), "missing immutable fields"),
+    ],
+)
+def test_registry_rejects_invalid_record_schema_and_metadata(tmp_path, mutation, message):
+    root = tmp_path / "data"
+    root.mkdir()
+    source = root / "BTCUSDT_1h.csv"
+    registry = tmp_path / "registry.jsonl"
+    write_csv(source)
+    register(source, root, registry)
+    record = json.loads(registry.read_text(encoding="utf-8"))
+    mutation(record)
+    registry.write_text(json.dumps(record) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=message):
+        load_snapshot_registry(registry)
