@@ -258,3 +258,43 @@ def test_decimal_precision_cash_and_fee_cap_invariant():
     assert qty_with_fee > 0.0
     assert qty_with_fee <= qty_no_fee
     assert notional + fee <= cash
+
+
+
+def test_resolve_fee_pct_rejects_bool_values():
+    from app.risk.sizing import _resolve_fee_pct
+
+    with pytest.raises(ValueError, match="fee_rate must be finite"):
+        _resolve_fee_pct(fee_rate=True, fee_pct=None)
+    with pytest.raises(ValueError, match="fee_rate must be finite"):
+        _resolve_fee_pct(fee_rate=False, fee_pct=0.1)
+    with pytest.raises(ValueError, match="fee_pct must be finite"):
+        _resolve_fee_pct(fee_rate=0.0, fee_pct=True)
+    with pytest.raises(ValueError, match="fee_pct must be finite"):
+        _resolve_fee_pct(fee_rate=0.001, fee_pct=False)
+
+
+def test_resolve_fee_pct_validates_fee_rate_even_when_fee_pct_provided():
+    from app.risk.sizing import _resolve_fee_pct
+
+    with pytest.raises(ValueError, match="fee_rate cannot be negative"):
+        _resolve_fee_pct(fee_rate=-0.001, fee_pct=0.1)
+    with pytest.raises(ValueError, match="fee_rate must be finite"):
+        _resolve_fee_pct(fee_rate=float("nan"), fee_pct=0.1)
+    with pytest.raises(ValueError, match="fee_rate must be finite"):
+        _resolve_fee_pct(fee_rate=float("inf"), fee_pct=0.1)
+
+
+def test_resolve_fee_pct_rejects_conflicting_values_and_allows_matching_or_fee_pct_only():
+    from app.risk.sizing import _resolve_fee_pct
+
+    assert _resolve_fee_pct(fee_rate=0.0, fee_pct=0.5) == pytest.approx(0.5)
+    assert _resolve_fee_pct(fee_rate=0.005, fee_pct=0.5) == pytest.approx(0.5)
+    assert _resolve_fee_pct(fee_rate=0.001, fee_pct=None) == pytest.approx(0.1)
+    assert _resolve_fee_pct(fee_rate=0.0, fee_pct=None) == 0.0
+    assert _resolve_fee_pct(fee_rate=0.0, fee_pct=0.0) == 0.0
+
+    with pytest.raises(ValueError, match="conflict"):
+        _resolve_fee_pct(fee_rate=0.001, fee_pct=0.5)
+    with pytest.raises(ValueError, match="conflict"):
+        _resolve_fee_pct(fee_rate=0.001, fee_pct=0.0)

@@ -8,12 +8,21 @@ def _resolve_fee_pct(
     fee_rate: float,
     fee_pct: float | None,
 ) -> float:
+    if isinstance(fee_rate, bool) or not isinstance(fee_rate, (int, float)) or not math.isfinite(fee_rate):
+        raise ValueError("fee_rate must be finite")
+    if fee_rate < 0:
+        raise ValueError("fee_rate cannot be negative")
+
     if fee_pct is not None:
-        if not math.isfinite(fee_pct):
+        if isinstance(fee_pct, bool) or not isinstance(fee_pct, (int, float)) or not math.isfinite(fee_pct):
             raise ValueError("fee_pct must be finite")
         if fee_pct < 0:
             raise ValueError("fee_pct cannot be negative")
-        return float(fee_pct)
+        fee_pct_value = float(fee_pct)
+        fee_rate_pct = float(fee_rate) * 100.0
+        if fee_rate > 0 and not math.isclose(fee_pct_value, fee_rate_pct, rel_tol=1e-9, abs_tol=1e-12):
+            raise ValueError("fee_pct and fee_rate conflict")
+        return fee_pct_value
 
     if fee_rate > 0:
         return float(fee_rate) * 100.0
