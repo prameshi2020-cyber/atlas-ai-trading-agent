@@ -147,3 +147,68 @@ def test_gateio_adapter_rejects_non_gateio_or_authenticity_claims(tmp_path):
         capture_gateio_funding_source_batch(
             batch, artifact_root=tmp_path / "objects", registry_path=tmp_path / "vintages.jsonl"
         )
+
+
+
+def test_phase_f_opt_in_collector_batch_flows_into_phase_j_without_live_network(
+    tmp_path, monkeypatch
+):
+    import asyncio
+    import app.market.funding_history as funding_module
+
+    raw = b'[{"t":1760000000,"r":"0.0001"}]'
+
+    class Response:
+        content = raw
+
+        def raise_for_status(self):
+            return None
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def get(self, endpoint, *, params):
+            assert endpoint == "/futures/usdt/funding_rate"
+            assert params == {
+                "contract": "BTC_USDT",
+                "limit": 1000,
+                "from": 1759990000,
+                "to": 1760010000,
+            }
+            return Response()
+
+    async def no_sleep(_seconds):
+        return None
+
+    monkeypatch.setattr(funding_module.httpx, "AsyncClient", lambda **kwargs: FakeClient(**kwargs))
+    monkeypatch.setattr(funding_module.asyncio, "sleep", no_sleep)
+
+    payload = asyncio.run(funding_module.collect_funding_history(
+        ("BTCUSDT",),
+        from_timestamp=1759990000,
+        to_timestamp=1760010000,
+        include_provenance=True,
+    ))
+    assert payload["errors"] == {}
+    assert len(payload["source_batches"]) == 1
+    batch = payload["source_batches"][0]
+
+    root, registry = tmp_path / "objects", tmp_path / "vintages.jsonl"
+    captured = capture_gateio_funding_source_batch(
+        batch, artifact_root=root, registry_path=registry
+    )
+    record = captured["record"]
+
+    assert (root / record["artifact_path"]).read_bytes() == raw
+    assert record["collector_fetched_at_utc"] == batch["provenance"]["fetched_at_utc"]
+    assert record["first_seen_at_utc"] >= record["collector_fetched_at_utc"]
+    assert record["point_in_time_verified"] is False
+    assert len(load_source_vintage_registry(registry, artifact_root=root)) == 1
+    assert not list(tmp_path.rglob("*.sqlite"))
