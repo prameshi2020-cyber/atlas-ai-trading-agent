@@ -22,6 +22,30 @@ All timestamps must be ISO-8601 with an explicit UTC offset. Dataclass field nam
 
 The claim-support bridge reads the current, validated registries from `knowledge/claim_support_reviews.json`, `knowledge/entries.json`, and `knowledge/sources.json`. Claims are not generated from the registry; the manifest must provide the exact claim text and optional review/source identifiers.
 
+## Build a manifest from archived local market data
+
+The repository includes app.analysis.phase_h_manifest_builder and the CLI scripts/build_phase_h_manifest.py. It reads only the selected *_1h.csv files in data/research_ohlcv_ext; it does not query SQLite, the network, an exchange, or any broker.
+
+Run these commands from E:\ATLAS:
+
+    .venv\Scripts\python.exe scripts\build_phase_h_manifest.py
+    .venv\Scripts\python.exe scripts\run_phase_h_integration.py
+
+The default builder uses BTCUSDT, ETHUSDT, SOLUSDT, and PAXGUSDT. It computes SHA-256 fingerprints, row counts, UTC ranges, timestamp ordering, missing-value ratios, interval gaps, exact cross-asset alignment inputs, and descriptive BTC holdout returns. It explicitly sets point_in_time_verified=false, source_verification=unknown, preregistered=false, walk_forward_windows=0, and holdout_untouched=false. Those are deliberate disclosures, not defaults to be flipped to obtain a passing gate.
+
+The generated BTC holdout is a simple buy-and-hold descriptive benchmark, with a stated approximate round-trip cost assumption. It is not a strategy backtest and its asset-return bootstrap is not a strategy-return confidence interval. The manifest is regenerated from the files on each run; the JSON is an input artifact, not a source of truth independent of those CSVs.
+
+### Current archived-data integration result
+
+The initial local run produced BLOCKED overall, as expected:
+- H1 BLOCKED: the CSV does not preserve immutable data vintages/system-availability times; no two-or-more-fold walk-forward result is attached; and the holdout is not untouched.
+- H2 REVIEW_REQUIRED: four instruments aligned on 8,760 exact hourly UTC timestamps (8,759 return rows), with no dropped observations or detected interval gaps. Different canonical units mean returns can be compared, not absolute price levels.
+- H3 NOT_RUN: no point-in-time event/revision ledger or market-decision cutoffs are present in these CSVs.
+- H4 DIAGNOSTICS_PRESENT_NOT_A_GATE: a moving-block bootstrap and effective-sample diagnostic were computed from BTC asset returns in the chronological holdout. These are descriptive asset-return diagnostics, not evidence of predictive strategy edge.
+- H5 BLOCKED: no claim is promoted while the H1 research-quality gate is blocked.
+
+The dashboard reader reports the generated artifact as available and fresh while preserving the report's BLOCKED status. This is the intended safe state; do not override the gate without supplying verifiable source vintages and a properly documented study protocol.
+
 ## Run
 
 ```powershell

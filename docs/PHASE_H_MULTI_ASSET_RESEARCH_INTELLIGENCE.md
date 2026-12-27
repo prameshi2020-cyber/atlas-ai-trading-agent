@@ -1,6 +1,6 @@
 # ATLAS Phase H — Multi-Asset Research Intelligence and Empirical Evidence
 
-Status: Steps 1–6 implemented; offline H1–H6 integration runner and read-only dashboard surface implemented. Focused integration validation complete; full repository regression remains a separate final check.
+Status: H1–H6 and offline integration implemented. A local OHLCV manifest has been generated and consumed end-to-end; the live report is intentionally BLOCKED by missing point-in-time provenance and uncompleted walk-forward/untouched-holdout requirements. Full repository regression remains pending.
 
 ## Safety
 All outputs are advisory-only. No live ingestion, broker, order, strategy activation, RiskState, StrategyEngine, Broker, Execution, scheduler, or production database changes. Market conventions, FX assumptions, event timestamps, availability claims, statistical assumptions, trial counts, gate status, and uncertainty metadata are caller-supplied and validated or disclosed, not independently discovered.
@@ -24,7 +24,8 @@ Implemented in `app.analysis.evidence_advisor_bridge`. A claim is linked to revi
 Implemented in `app.analysis.phase_h_unified_report`. Assembles H1–H5 into one strict JSON inspection report while preserving each original component report and status. Missing/unknown components and non-finite values are rejected. A blocked component blocks the report; otherwise the report remains REVIEW_REQUIRED. Uncertainty remains diagnostic, not a pass/fail gate. No composite score or deployment-readiness claim is produced.
 
 ## Step 7 — Offline Integration and Dashboard Surface
-Implemented in `app.analysis.phase_h_integration` with CLI `scripts/run_phase_h_integration.py`. An explicit versioned JSON manifest is converted into real H1–H5 reports and assembled by H6. Missing event cutoffs and uncertainty inputs remain `NOT_RUN`; no evidence, claims, or statistics are fabricated. The runner writes an atomic JSON artifact under `reports/research` by default. The dashboard reads that artifact through `GET /api/phase-h-report` and presents independent component statuses, claim-support counts, warnings, and freshness. It never runs research during a dashboard request. See `docs/PHASE_H_INTEGRATION_RUNNER.md` for the manifest contract.
+
+Implemented in app.analysis.phase_h_integration with CLI scripts/run_phase_h_integration.py; app.analysis.phase_h_manifest_builder builds a versioned manifest from archived local OHLCV CSVs without database or network access. The first real-data run aligned BTC, ETH, SOL, and PAXG across 8,760 exact hourly timestamps. H1 remains BLOCKED because point-in-time vintages, multi-fold walk-forward validation, and an untouched holdout are not established. H2 remains REVIEW_REQUIRED because instruments have different canonical units; H3 is NOT_RUN without an event-vintage ledger; H4 exposes descriptive asset-return bootstrap/ESS diagnostics only; H5 remains blocked by H1. The dashboard loads the fresh report at startup and displays its true BLOCKED state. See docs/PHASE_H_INTEGRATION_RUNNER.md for details.
 
 ## Non-goals
 No live data ingestion, broker/exchange order integration, strategy activation, parameter mutation, production database changes, or automatic investment recommendations.

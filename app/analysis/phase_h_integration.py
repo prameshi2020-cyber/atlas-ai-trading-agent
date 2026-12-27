@@ -76,6 +76,8 @@ def _dataclass_from_json(cls: type[T], raw: Any, name: str, *,
             data[key] = _parse_datetime(data[key], f"{name}.{key}")
     for key in tuple_fields:
         if key in data:
+            if data[key] is None:
+                continue
             if not isinstance(data[key], list):
                 raise TypeError(f"{name}.{key} must be a JSON array")
             data[key] = tuple(data[key])
@@ -100,6 +102,9 @@ def _load_knowledge(knowledge_dir: Path) -> tuple[dict[str, Any], dict[str, Any]
 
 def _build_evidence(raw: Any) -> dict[str, Any]:
     section = _mapping(raw, "evidence")
+    extra = sorted(set(section) - {"dataset", "design", "outcome"})
+    if extra:
+        raise ValueError("evidence contains unknown fields: " + ", ".join(extra))
     dataset = _dataclass_from_json(
         DatasetLineageEvidence, section.get("dataset"), "evidence.dataset",
         datetime_fields=("start_at", "end_at", "retrieved_at"),
@@ -118,6 +123,10 @@ def _build_evidence(raw: Any) -> dict[str, Any]:
 
 def _build_comparability(raw: Any) -> dict[str, Any]:
     section = _mapping(raw, "comparability")
+    allowed = {"conventions", "target_currency", "price_history", "minimum_aligned_returns"}
+    extra = sorted(set(section) - allowed)
+    if extra:
+        raise ValueError("comparability contains unknown fields: " + ", ".join(extra))
     rows = section.get("conventions")
     if not isinstance(rows, list):
         raise TypeError("comparability.conventions must be a JSON array")
@@ -147,13 +156,17 @@ def _build_comparability(raw: Any) -> dict[str, Any]:
         result["warnings"].append("Price alignment skipped because market conventions are not return-comparison ready.")
         return result
     history = _mapping(history, "comparability.price_history")
+    history_by_symbol = {str(key).strip().upper(): value for key, value in history.items()}
+    if len(history_by_symbol) != len(history):
+        raise ValueError("comparability.price_history contains duplicate normalized symbols")
     expected = {item.symbol.strip().upper() for item in conventions}
-    supplied = {str(key).strip().upper() for key in history}
+    supplied = set(history_by_symbol)
     if supplied != expected:
         raise ValueError("comparability.price_history must contain exactly the convention symbols")
     normalized = {}
     for convention in conventions:
-        item = _mapping(history[convention.symbol], f"comparability.price_history.{convention.symbol}")
+        symbol_key = convention.symbol.strip().upper()
+        item = _mapping(history_by_symbol[symbol_key], f"comparability.price_history.{symbol_key}")
         timestamps = item.get("timestamps")
         closes = item.get("closes")
         if not isinstance(timestamps, list) or not isinstance(closes, list) or len(timestamps) != len(closes):
@@ -179,6 +192,9 @@ def _build_comparability(raw: Any) -> dict[str, Any]:
 
 def _build_event_alignment(raw: Any) -> dict[str, Any]:
     section = _mapping(raw, "event_alignment")
+    extra = sorted(set(section) - {"events", "cutoffs"})
+    if extra:
+        raise ValueError("event_alignment contains unknown fields: " + ", ".join(extra))
     event_rows, cutoff_rows = section.get("events"), section.get("cutoffs")
     if not isinstance(event_rows, list) or not isinstance(cutoff_rows, list):
         raise TypeError("event_alignment.events and event_alignment.cutoffs must be JSON arrays")
@@ -223,6 +239,10 @@ def _build_event_alignment(raw: Any) -> dict[str, Any]:
 
 def _build_uncertainty(raw: Any) -> dict[str, Any]:
     section = _mapping(raw, "uncertainty")
+    allowed = {"returns", "bootstrap", "trials", "benchmark_sharpe", "sample_unit", "max_lag", "p_values", "p_value_method", "returns_by_period", "max_splits"}
+    extra = sorted(set(section) - allowed)
+    if extra:
+        raise ValueError("uncertainty contains unknown fields: " + ", ".join(extra))
     diagnostics: dict[str, Any] = {}
     warnings: list[str] = []
     returns = section.get("returns")
@@ -289,6 +309,9 @@ def build_phase_h_components(
     event_alignment = _build_event_alignment(manifest["event_alignment"])
     uncertainty = _build_uncertainty(manifest["uncertainty"])
     bridge_input = _mapping(manifest["advisor_bridge"], "advisor_bridge")
+    bridge_extra = sorted(set(bridge_input) - {"claims", "uncertainty"})
+    if bridge_extra:
+        raise ValueError("advisor_bridge contains unknown fields: " + ", ".join(bridge_extra))
     claims = bridge_input.get("claims")
     if not isinstance(claims, list):
         raise TypeError("advisor_bridge.claims must be a JSON array")

@@ -98,7 +98,7 @@ def test_point_in_time_alignment_and_cross_asset_price_alignment_are_built_from_
     symbols = ["BTCUSDT", "ETHUSDT"]
     timestamps = [(BASE + timedelta(hours=i)).isoformat() for i in range(40)]
     data["comparability"]["price_history"] = {
-        symbol: {"timestamps": timestamps, "closes": [100 + i * (1 if symbol == symbols[0] else 2) for i in range(40)]}
+        symbol.lower(): {"timestamps": timestamps, "closes": [100 + i * (1 if symbol == symbols[0] else 2) for i in range(40)]}
         for symbol in symbols
     }
     data["comparability"]["minimum_aligned_returns"] = 30
@@ -145,3 +145,20 @@ def test_runner_refuses_database_named_output(tmp_path):
     source.write_text(json.dumps(manifest()), encoding="utf-8")
     with pytest.raises(ValueError, match="dedicated JSON report"):
         run_phase_h_integration(source, tmp_path / "atlas.db", knowledge_dir=ROOT / "knowledge")
+
+
+def test_optional_null_confidence_interval_is_preserved_without_inference():
+    data = manifest()
+    data["evidence"]["outcome"]["confidence_interval_95"] = None
+    result = build_phase_h_integration_report(data, knowledge_dir=ROOT / "knowledge")
+    assert result["status"] == "REVIEW_REQUIRED"
+    report = result["components"]["evidence_quality"]["report"]
+    assert report["status"] == "READY_FOR_HUMAN_REVIEW"
+    assert report["passed"] is True
+
+
+def test_unknown_uncertainty_fields_fail_closed():
+    data = manifest()
+    data["uncertainty"]["estimated_p_value"] = 0.01
+    with pytest.raises(ValueError, match="uncertainty contains unknown fields"):
+        build_phase_h_integration_report(data, knowledge_dir=ROOT / "knowledge")
