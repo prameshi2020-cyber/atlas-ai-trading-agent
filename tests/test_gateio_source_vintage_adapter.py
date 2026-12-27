@@ -1,0 +1,149 @@
+from datetime import datetime, timezone
+import json
+
+import pytest
+
+from app.analysis.source_adapters.gateio_funding import capture_gateio_funding_source_batch
+from app.analysis.source_vintage import load_source_vintage_registry
+from app.market.funding_history import normalize_funding_rows
+from app.market.funding_provenance import build_funding_source_provenance
+
+
+def make_batch(*, raw=None, fetched_at=None, records_override=None, params_override=None):
+    raw = raw or b'[{"t":1760000000,"r":"0.0001"}]'
+    fetched_at = fetched_at or datetime.now(timezone.utc)
+    params = params_override or {
+        "contract": "BTC_USDT",
+        "limit": 1000,
+        "from": 1759990000,
+        "to": 1760010000,
+    }
+    provenance = build_funding_source_provenance(
+        symbol="BTCUSDT",
+        settlement="usdt",
+        endpoint="/futures/usdt/funding_rate",
+        requested_from=1759990000,
+        requested_to=1760010000,
+        fetched_at=fetched_at,
+        raw_response=raw,
+    )
+    records = normalize_funding_rows(
+        "BTCUSDT", json.loads(raw), fetched_at=fetched_at.isoformat()
+    )
+    return {
+        "provenance": provenance,
+        "request_params": params,
+        "raw_response": raw,
+        "records": records if records_override is None else records_override,
+    }
+
+
+def test_gateio_adapter_captures_exact_raw_response_without_database_or_network(tmp_path):
+    batch = make_batch()
+    root, registry = tmp_path / "objects", tmp_path / "vintages.jsonl"
+
+    result = capture_gateio_funding_source_batch(
+        batch, artifact_root=root, registry_path=registry
+    )
+    record = result["record"]
+    loaded = load_source_vintage_registry(registry, artifact_root=root)
+
+    assert len(loaded) == 1
+    assert loaded[0] == record
+    assert (root / record["artifact_path"]).read_bytes() == batch["raw_response"]
+    assert record["provider"] == "Gate.io"
+    assert record["instrument"] == "BTCUSDT"
+    assert record["timeframe"] == "funding_event"
+    assert record["request_fingerprint"]
+    assert record["point_in_time_verified"] is False
+    assert record["availability_status"] == "LOCAL_CAPTURE_OBSERVED"
+    assert record["collector_fetched_at_utc"] == batch["provenance"]["fetched_at_utc"]
+    assert record["collector_timestamp_status"] == "LOCAL_COLLECTOR_REPORTED_UNVERIFIED"
+    assert result["source_id"] == batch["provenance"]["source_id"]
+    assert result["collector_fetched_at_utc"] == batch["provenance"]["fetched_at_utc"]
+    assert result["database_access"] == "none"
+    assert result["network_access"] == "none"
+    assert not list(tmp_path.rglob("*.sqlite"))
+
+
+def test_gateio_adapter_is_idempotent_for_identical_source_batch(tmp_path):
+    batch = make_batch()
+    root, registry = tmp_path / "objects", tmp_path / "vintages.jsonl"
+
+    first = capture_gateio_funding_source_batch(batch, artifact_root=root, registry_path=registry)
+    second = capture_gateio_funding_source_batch(batch, artifact_root=root, registry_path=registry)
+
+    assert first["record"] == second["record"]
+    assert len(load_source_vintage_registry(registry, artifact_root=root)) == 1
+
+
+def test_gateio_adapter_appends_changed_response_as_revision_of_same_query(tmp_path):
+    root, registry = tmp_path / "objects", tmp_path / "vintages.jsonl"
+    first_batch = make_batch()
+    first = capture_gateio_funding_source_batch(
+        first_batch, artifact_root=root, registry_path=registry
+    )
+
+    second_time = datetime.now(timezone.utc)
+    second_batch = make_batch(
+        raw=b'[ { "t": 1760000000, "r": "0.0002" } ]',
+        fetched_at=second_time,
+    )
+    second = capture_gateio_funding_source_batch(
+        second_batch, artifact_root=root, registry_path=registry
+    )
+    records = load_source_vintage_registry(registry, artifact_root=root)
+
+    assert len(records) == 2
+    assert second["record"]["logical_record_id"] == first["record"]["logical_record_id"]
+    assert second["record"]["revision_of"] == first["record"]["version_id"]
+    assert second["record"]["version_id"] != first["record"]["version_id"]
+    assert second["record"]["sha256"] != first["record"]["sha256"]
+
+
+def test_gateio_adapter_rejects_response_bytes_that_do_not_match_provenance(tmp_path):
+    batch = make_batch()
+    batch["raw_response"] += b" "
+    with pytest.raises(ValueError, match="provenance metadata does not match"):
+        capture_gateio_funding_source_batch(
+            batch, artifact_root=tmp_path / "objects", registry_path=tmp_path / "vintages.jsonl"
+        )
+
+
+def test_gateio_adapter_rejects_normalized_records_that_do_not_match_raw_bytes(tmp_path):
+    batch = make_batch(records_override=[])
+    with pytest.raises(ValueError, match="normalized records do not match"):
+        capture_gateio_funding_source_batch(
+            batch, artifact_root=tmp_path / "objects", registry_path=tmp_path / "vintages.jsonl"
+        )
+
+
+def test_gateio_adapter_rejects_request_parameters_that_conflict_with_provenance(tmp_path):
+    batch = make_batch(params_override={
+        "contract": "ETH_USDT",
+        "limit": 1000,
+        "from": 1759990000,
+        "to": 1760010000,
+    })
+    with pytest.raises(ValueError, match="request contract"):
+        capture_gateio_funding_source_batch(
+            batch, artifact_root=tmp_path / "objects", registry_path=tmp_path / "vintages.jsonl"
+        )
+
+
+def test_gateio_adapter_rejects_naive_collector_timestamp(tmp_path):
+    batch = make_batch()
+    batch["provenance"]["fetched_at_utc"] = "2026-12-27T12:00:00"
+    with pytest.raises(ValueError, match="timezone offset"):
+        capture_gateio_funding_source_batch(
+            batch, artifact_root=tmp_path / "objects", registry_path=tmp_path / "vintages.jsonl"
+        )
+
+
+def test_gateio_adapter_rejects_non_gateio_or_authenticity_claims(tmp_path):
+    batch = make_batch()
+    batch["provenance"]["data_authenticity_verified"] = True
+    with pytest.raises(ValueError, match="authenticity must remain unverified"):
+        capture_gateio_funding_source_batch(
+            batch, artifact_root=tmp_path / "objects", registry_path=tmp_path / "vintages.jsonl"
+        )

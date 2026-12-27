@@ -190,3 +190,58 @@ def test_source_vintage_loader_rejects_invalid_schema_and_false_provenance_claim
     registry.write_text(json.dumps(record, separators=(",", ":")) + "\n", encoding="utf-8")
     with pytest.raises(ValueError, match=message):
         load_source_vintage_registry(registry, artifact_root=root)
+
+
+
+def test_collector_fetched_time_is_preserved_but_never_used_for_as_of(tmp_path):
+    source = tmp_path / "response.json"
+    source.write_text('{"close":100}', encoding="utf-8")
+    root, registry = tmp_path / "objects", tmp_path / "vintages.jsonl"
+    fetched_at = datetime.now(timezone.utc) - timedelta(seconds=2)
+    record = capture_source_vintage(
+        source,
+        logical_record_id="btc-1h-collector-time",
+        provider="ExampleFeed",
+        source_endpoint="/v1/ohlcv",
+        instrument="BTCUSDT",
+        timeframe="1h",
+        retrieval_tool="atlas-test",
+        retrieval_version="1",
+        request_fingerprint="request-v1",
+        collector_fetched_at_utc=fetched_at.isoformat(),
+        artifact_root=root,
+        registry_path=registry,
+    )
+    records = load_source_vintage_registry(registry, artifact_root=root)
+    assert record["collector_fetched_at_utc"] == fetched_at.isoformat()
+    assert record["collector_timestamp_status"] == "LOCAL_COLLECTOR_REPORTED_UNVERIFIED"
+    assert datetime.fromisoformat(record["first_seen_at_utc"]) > fetched_at
+    between_fetch_and_capture = (fetched_at + timedelta(seconds=1)).isoformat()
+    assert resolve_source_vintage_as_of(
+        records, logical_record_id=record["logical_record_id"],
+        decision_cutoff_utc=between_fetch_and_capture,
+    ) is None
+    assert resolve_source_vintage_as_of(
+        records, logical_record_id=record["logical_record_id"],
+        decision_cutoff_utc=record["first_seen_at_utc"],
+    )["version_id"] == record["version_id"]
+
+
+def test_collector_fetched_time_cannot_be_future_dated(tmp_path):
+    source = tmp_path / "response.json"
+    source.write_text("data", encoding="utf-8")
+    with pytest.raises(ValueError, match="cannot be in the future"):
+        capture_source_vintage(
+            source,
+            logical_record_id="future-collector-time",
+            provider="ExampleFeed",
+            source_endpoint="/v1/data",
+            instrument="BTCUSDT",
+            timeframe="1h",
+            retrieval_tool="atlas-test",
+            retrieval_version="1",
+            request_fingerprint="request-v1",
+            collector_fetched_at_utc=(datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+            artifact_root=tmp_path / "objects",
+            registry_path=tmp_path / "vintages.jsonl",
+        )

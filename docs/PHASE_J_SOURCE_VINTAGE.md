@@ -11,6 +11,7 @@ The ledger is separate from `atlas.db`, `market_feed.sqlite`, and the Phase I lo
 - **Observation/event time**: when the underlying market observation pertains to; this is inside the raw payload and is not the capture time.
 - **Provider publication time**: optional `published_at_utc`; retained as `PROVIDER_DECLARED_UNVERIFIED`, never treated as proof of when ATLAS could access the data.
 - **First-seen time**: `first_seen_at_utc`; assigned by the capture process at ingestion and cannot be supplied/backdated by the caller.
+- **Collector-reported fetch time**: optional `collector_fetched_at_utc`; preserved as `LOCAL_COLLECTOR_REPORTED_UNVERIFIED`, checked not to be later than first-seen, and never used by the as-of resolver. Older Phase J records without this optional field remain valid.
 - **Decision cutoff**: `decision_cutoff_utc`; the as-of resolver only returns a version whose first-seen time is no later than this cutoff.
 
 The first-seen time proves only that this local process recorded these bytes at that time, subject to host clock and local ledger integrity. It does not authenticate the upstream provider, attest to a trusted clock, prove the source's publication history, or establish historical availability before the recorded capture. Every record therefore keeps `point_in_time_verified=false`.

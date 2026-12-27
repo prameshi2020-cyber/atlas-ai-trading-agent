@@ -110,11 +110,18 @@ def load_source_vintage_registry(
             raise ValueError(
                 f"source-vintage registry line {line_number} is missing fields: {', '.join(missing_fields)}"
             )
-        extra_fields = sorted(set(record) - set(required_fields))
+        optional_fields = {"collector_fetched_at_utc", "collector_timestamp_status"}
+        extra_fields = sorted(set(record) - set(required_fields) - optional_fields)
         if extra_fields:
             raise ValueError(
                 f"source-vintage registry line {line_number} has unknown fields: {', '.join(extra_fields)}"
             )
+        has_collector_time = "collector_fetched_at_utc" in record
+        has_collector_status = "collector_timestamp_status" in record
+        if has_collector_time != has_collector_status:
+            raise ValueError(f"source-vintage collector timestamp fields are incomplete at line {line_number}")
+        if has_collector_status and record["collector_timestamp_status"] != "LOCAL_COLLECTOR_REPORTED_UNVERIFIED":
+            raise ValueError(f"source-vintage collector timestamp status is invalid at line {line_number}")
         if type(record["record_version"]) is not int or record["record_version"] != 1:
             raise ValueError(f"source-vintage unsupported record_version at line {line_number}")
         for field in (
@@ -163,6 +170,12 @@ def load_source_vintage_registry(
             "instrument", "timeframe", "source_version_id", "published_at_utc",
             "retrieval_tool", "retrieval_version", "request_fingerprint", "revision_of",
         )
+        if has_collector_time:
+            _aware_timestamp(
+                str(record["collector_fetched_at_utc"]),
+                label=f"line {line_number} collector_fetched_at_utc",
+            )
+            identity_fields = (*identity_fields, "collector_fetched_at_utc")
         expected_version_id = "sv-" + _sha256(
             _canonical({field: record[field] for field in identity_fields})
         )[:24]
@@ -175,6 +188,13 @@ def load_source_vintage_registry(
         if not isinstance(logical_id, str) or not logical_id:
             raise ValueError(f"source-vintage invalid logical_record_id at line {line_number}")
         first_seen = _aware_timestamp(str(record.get("first_seen_at_utc", "")), label=f"line {line_number} first_seen_at_utc")
+        if has_collector_time:
+            collector_fetched = _aware_timestamp(
+                str(record["collector_fetched_at_utc"]),
+                label=f"line {line_number} collector_fetched_at_utc",
+            )
+            if collector_fetched > first_seen:
+                raise ValueError(f"source-vintage collector timestamp is later than first-seen time at line {line_number}")
         previous_seen = first_seen_by_logical.get(logical_id)
         if previous_seen is not None and first_seen <= previous_seen:
             raise ValueError(f"source-vintage first-seen timestamps are not increasing at line {line_number}")
@@ -220,6 +240,7 @@ def capture_source_vintage(
     request_fingerprint: str,
     source_version_id: str | None = None,
     published_at_utc: str | None = None,
+    collector_fetched_at_utc: str | None = None,
     revision_of: str | None = None,
     artifact_root: str | Path = DEFAULT_ARTIFACT_ROOT,
     registry_path: str | Path = DEFAULT_REGISTRY,
@@ -240,6 +261,12 @@ def capture_source_vintage(
         source_version_id = _required_text(source_version_id, "source_version_id")
     if published_at_utc is not None:
         published_at_utc = _aware_timestamp(published_at_utc, label="published_at_utc").isoformat()
+    if collector_fetched_at_utc is not None:
+        collector_fetched_at_utc = _aware_timestamp(
+            collector_fetched_at_utc, label="collector_fetched_at_utc"
+        ).isoformat()
+        if _aware_timestamp(collector_fetched_at_utc, label="collector_fetched_at_utc") > datetime.now(timezone.utc):
+            raise ValueError("collector_fetched_at_utc cannot be in the future")
 
     payload = source.read_bytes()
     digest = _sha256(payload)
@@ -266,7 +293,11 @@ def capture_source_vintage(
                 "request_fingerprint": request_fingerprint,
                 "source_version_id": source_version_id, "published_at_utc": published_at_utc,
             }.items())
-            if same and revision_of in (None, latest["version_id"]):
+            collector_metadata_complete = (
+                collector_fetched_at_utc is None
+                or latest.get("collector_fetched_at_utc") is not None
+            )
+            if same and collector_metadata_complete and revision_of in (None, latest["version_id"]):
                 return latest
         expected_parent = latest["version_id"] if latest else None
         if revision_of != expected_parent:
@@ -304,6 +335,8 @@ def capture_source_vintage(
             "request_fingerprint": request_fingerprint,
             "revision_of": expected_parent,
         }
+        if collector_fetched_at_utc is not None:
+            identity["collector_fetched_at_utc"] = collector_fetched_at_utc
         version_id = "sv-" + _sha256(_canonical(identity))[:24]
         if any(r["version_id"] == version_id for r in records):
             raise ValueError("source-vintage version ID collision or duplicate revision")
@@ -311,6 +344,10 @@ def capture_source_vintage(
             "record_version": 1,
             "version_id": version_id,
             **identity,
+            **(
+                {"collector_timestamp_status": "LOCAL_COLLECTOR_REPORTED_UNVERIFIED"}
+                if collector_fetched_at_utc is not None else {}
+            ),
             "artifact_path": object_rel.as_posix(),
             "size_bytes": size,
             "first_seen_at_utc": observed,
