@@ -323,6 +323,19 @@
     <div class="chart-meta"><span>All candidate approvals are historical research results, not live permissions.</span><span>Reports older than 24 hours are marked STALE.</span></div>
   </section>
 
+  <section class="card" id="phaseHCard">
+    <div class="card-head"><h2>Phase H · Unified Research Intelligence</h2><span class="feed-status" id="phaseHStatus">WAITING</span></div>
+    <div class="metrics">
+      <div class="metric"><b id="phaseHFreshness">—</b><span>Report freshness</span></div>
+      <div class="metric"><b id="phaseHClaims">—</b><span>Reviewed claims</span></div>
+      <div class="metric"><b id="phaseHDirect">—</b><span>Direct-support claims</span></div>
+    </div>
+    <div class="chart-meta"><span id="phaseHGenerated">No Phase H integration artifact generated.</span><span id="phaseHBoundary">Advisory only · No execution authority</span></div>
+    <div class="table-scroll"><table class="position-table"><thead><tr><th>Research dimension</th><th>Status</th><th>Interpretation</th></tr></thead><tbody id="phaseHComponentsBody"><tr><td colspan="3" class="empty">Waiting for the offline Phase H runner.</td></tr></tbody></table></div>
+    <div class="errors" id="phaseHWarnings"></div>
+    <div class="chart-meta"><span>Evidence, comparability, point-in-time alignment, uncertainty and claim support remain separate dimensions.</span><span>Never a deployment or trading-readiness certification.</span></div>
+  </section>
+
   <section class="card" id="knowledgeCard">
     <div class="card-head"><h2>ATLAS Research Knowledge</h2><span class="feed-status HEALTHY">CURATED LIBRARY</span></div>
     <div class="controls"><input id="knowledgeQuery" type="search" placeholder="Search: drawdown, funding, order book, overfitting…" aria-label="Search trading knowledge" style="flex:1;min-width:220px;background:#0b111d;border:1px solid #2a3a52;color:#e2eaf5;padding:10px 12px;border-radius:9px;font:inherit;font-size:12px"><button id="knowledgeSearch" type="button">Search library</button></div>
@@ -846,6 +859,42 @@
     }catch(error){text("researchStatus","UNAVAILABLE");byId("researchStatus").className="feed-status FAILED";text("researchWarnings",String(error));}
   }
 
+  async function refreshPhaseHReport() {
+    try {
+      const response=await fetch("/api/phase-h-report",{cache:"no-store"});
+      const data=await response.json();
+      if(!response.ok)throw new Error("HTTP "+response.status);
+      const status=data.available?String(data.report_status||"UNKNOWN"):String(data.status||"NOT_AVAILABLE");
+      text("phaseHStatus",status);
+      byId("phaseHStatus").className="feed-status "+(status==="BLOCKED"?"FAILED":status);
+      text("phaseHFreshness",data.available?String(data.freshness_status||"UNKNOWN")+" · "+ageLabel(data.age_seconds):"—");
+      const counts=data.claim_support_summary&&data.claim_support_summary.status_counts?data.claim_support_summary.status_counts:{};
+      text("phaseHClaims",data.available?String(data.claim_support_summary.claim_count??0):"—");
+      text("phaseHDirect",data.available?String(counts.DIRECT_SUPPORT??0):"—");
+      text("phaseHGenerated",data.generated_at?"Generated: "+new Date(data.generated_at).toLocaleString():"No Phase H integration artifact generated.");
+      text("phaseHBoundary",data.execution_authority==="none"&&data.deployment_ready===false?"Advisory only · No execution authority":"Safety boundary unavailable");
+      const body=byId("phaseHComponentsBody");body.replaceChildren();
+      const labels={evidence_quality:"Evidence quality",comparability:"Cross-asset comparability",event_alignment:"Point-in-time event alignment",uncertainty:"Statistical uncertainty",advisor_bridge:"Evidence-to-advisor bridge"};
+      const meanings={
+        BLOCKED:"A component gate blocked this research report.",
+        READY_FOR_HUMAN_REVIEW:"Protocol metadata passed; human review is still required.",
+        COMPARABLE:"Declared market conventions are comparable.",
+        REVIEW_REQUIRED:"Review required; this is not a pass.",
+        NOT_RUN:"Required source inputs were not supplied; no result was inferred.",
+        DIAGNOSTICS_PRESENT_NOT_A_GATE:"Diagnostics are shown descriptively, not as a pass/fail gate.",
+        DIRECT_SUPPORT_REVIEWED:"Exact reviewed claims only; no market-edge inference."
+      };
+      const statuses=data.component_statuses&&typeof data.component_statuses==="object"?data.component_statuses:{};
+      for(const key of Object.keys(labels)){
+        const tr=document.createElement("tr"),name=document.createElement("td"),state=document.createElement("td"),meaning=document.createElement("td");
+        name.textContent=labels[key];state.textContent=String(statuses[key]||"NOT_REPORTED");meaning.textContent=meanings[state.textContent]||"Inspect the component report and its warnings.";
+        tr.append(name,state,meaning);body.append(tr);
+      }
+      if(!Object.keys(statuses).length){const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=3;td.className="empty";td.textContent="No component results available.";tr.append(td);body.append(tr);}
+      text("phaseHWarnings",safeList(data.warnings).join(" · ")||"No additional warnings.");
+    }catch(error){text("phaseHStatus","UNAVAILABLE");byId("phaseHStatus").className="feed-status FAILED";text("phaseHWarnings",String(error));}
+  }
+
   async function searchKnowledge() {
     const queryText=byId("knowledgeQuery").value.trim();
     const root=byId("knowledgeResults");
@@ -991,7 +1040,7 @@
   refreshResearchStatus();
   refreshDerivatives();
   refreshCrossExchange();
-  setInterval(()=>{refreshStatus();refreshMarketFeed();refreshRegimeBacktest();refreshPortfolioSimulator();refreshTradeDiagnostics();refreshSignalForwardReturns();refreshPortfolio();refreshMarketOverview();refreshChart();refreshRiskStrategy();refreshSignalAdvisory();refreshResearchStatus();refreshDerivatives();refreshCrossExchange();refreshMarketRegime();},15000);
+  setInterval(()=>{refreshStatus();refreshMarketFeed();refreshRegimeBacktest();refreshPortfolioSimulator();refreshTradeDiagnostics();refreshSignalForwardReturns();refreshPortfolio();refreshMarketOverview();refreshChart();refreshRiskStrategy();refreshSignalAdvisory();refreshResearchStatus();refreshPhaseHReport();refreshDerivatives();refreshCrossExchange();refreshMarketRegime();},15000);
 </script>
 </body>
 </html>

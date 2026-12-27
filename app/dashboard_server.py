@@ -21,6 +21,8 @@ from app.dashboard_data import (
     read_risk_strategy_overview,
     read_research_status,
     read_signal_advisory_status,
+    read_phase_h_report,
+    PHASE_H_REPORT_PATH,
 )
 from app.market.status_store import DEFAULT_MARKET_STATUS_PATH, read_market_status
 from app.knowledge import search_knowledge
@@ -50,6 +52,7 @@ def build_handler(
     signal_cost_sensitivity_path: str | Path | None = None,
     feature_diagnostics_path: str | Path | None = None,
     execution_friction_path: str | Path | None = None,
+    phase_h_report_path: str | Path | None = None,
 ):
     status_file = Path(status_path)
     regime_backtest_file = (
@@ -97,6 +100,7 @@ def build_handler(
     index_file = Path(index_path)
     derivatives_file = Path(derivatives_path)
     cross_exchange_file = Path(cross_exchange_path)
+    phase_h_file = Path(phase_h_report_path) if phase_h_report_path is not None else PHASE_H_REPORT_PATH
 
     class DashboardHandler(BaseHTTPRequestHandler):
         server_version = "ATLAS-ReadOnly-Dashboard/1.1"
@@ -365,6 +369,10 @@ def build_handler(
                     self._send_json(200, read_research_status())
                 except (OSError, ValueError):
                     self._send_json(503, {"available": False, "status": "UNAVAILABLE", "assets": [], "warnings": ["Research report is unavailable."]})
+                return
+
+            if route == "/api/phase-h-report":
+                self._send_json(200, read_phase_h_report(phase_h_file))
                 return
 
             if route == "/api/knowledge":

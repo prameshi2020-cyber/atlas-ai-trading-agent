@@ -785,3 +785,75 @@ def read_signal_advisory_status(
         "tested_hypothesis_count": len(hypotheses),
         "warnings": warnings,
     }
+
+
+PHASE_H_REPORT_PATH = Path(__file__).resolve().parents[1] / "reports" / "research" / "phase_h_unified_latest.json"
+
+
+def read_phase_h_report(
+    report_path: str | Path = PHASE_H_REPORT_PATH,
+    *,
+    max_age_seconds: int = RESEARCH_REPORT_MAX_AGE_SECONDS,
+) -> dict[str, Any]:
+    """Read the Phase H report artifact without recomputing or mutating research."""
+    from datetime import datetime, timezone
+
+    unavailable = {
+        "available": False,
+        "status": "NOT_AVAILABLE",
+        "report_status": None,
+        "freshness_status": "NOT_AVAILABLE",
+        "advisory_only": True,
+        "execution_authority": "none",
+        "deployment_ready": False,
+        "component_statuses": {},
+        "components": {},
+        "claim_support_summary": {"claim_count": 0, "status_counts": {}},
+        "warnings": ["No Phase H integration report is available. Supply an explicit input manifest and run the offline integration runner."],
+    }
+    if isinstance(max_age_seconds, bool) or not isinstance(max_age_seconds, int) or max_age_seconds <= 0:
+        raise ValueError("max_age_seconds must be a positive integer")
+    path = Path(report_path)
+    if not path.is_file():
+        return unavailable
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return dict(unavailable, status="INVALID", freshness_status="INVALID", warnings=["Phase H report is unreadable or invalid JSON."])
+    if (
+        not isinstance(payload, dict)
+        or payload.get("schema_version") != 1
+        or payload.get("report_type") != "phase_h_unified_research_intelligence"
+        or payload.get("advisory_only") is not True
+        or payload.get("execution_authority") != "none"
+        or payload.get("deployment_ready") is not False
+        or not isinstance(payload.get("component_statuses"), dict)
+        or not isinstance(payload.get("components"), dict)
+    ):
+        return dict(unavailable, status="INVALID", freshness_status="INVALID", warnings=["Phase H report failed schema or advisory-boundary validation."])
+    try:
+        generated = datetime.fromisoformat(str(payload.get("generated_at", "")).replace("Z", "+00:00"))
+        if generated.tzinfo is None or generated.utcoffset() is None:
+            raise ValueError("timezone-aware generated_at required")
+    except (ValueError, OverflowError):
+        return dict(unavailable, status="INVALID", freshness_status="INVALID", warnings=["Phase H report timestamp is missing or invalid."])
+    age = (datetime.now(timezone.utc) - generated.astimezone(timezone.utc)).total_seconds()
+    freshness = "HEALTHY"
+    warnings = list(payload.get("warnings", [])) if isinstance(payload.get("warnings"), list) else []
+    if age < -300:
+        freshness = "STALE"
+        warnings.append("Phase H report timestamp is more than five minutes in the future; check system clock.")
+    elif age > max_age_seconds:
+        freshness = "STALE"
+        warnings.append(f"Phase H report is older than {max_age_seconds // 3600} hours.")
+    elif age < 0:
+        warnings.append("Phase H report timestamp is slightly in the future.")
+    return {
+        **payload,
+        "available": True,
+        "report_status": payload.get("status"),
+        "freshness_status": freshness,
+        "age_seconds": max(0.0, age),
+        "freshness_threshold_seconds": max_age_seconds,
+        "warnings": list(dict.fromkeys(warnings)),
+    }

@@ -1,6 +1,6 @@
 # ATLAS Phase H — Multi-Asset Research Intelligence and Empirical Evidence
 
-Status: Steps 1–6 implemented; H6 verification and final Phase H review pending.
+Status: Steps 1–6 implemented; offline H1–H6 integration runner and read-only dashboard surface implemented. Focused integration validation complete; full repository regression remains a separate final check.
 
 ## Safety
 All outputs are advisory-only. No live ingestion, broker, order, strategy activation, RiskState, StrategyEngine, Broker, Execution, scheduler, or production database changes. Market conventions, FX assumptions, event timestamps, availability claims, statistical assumptions, trial counts, gate status, and uncertainty metadata are caller-supplied and validated or disclosed, not independently discovered.
@@ -22,6 +22,9 @@ Implemented in `app.analysis.evidence_advisor_bridge`. A claim is linked to revi
 
 ## Step 6 — Unified Research Intelligence Reporting
 Implemented in `app.analysis.phase_h_unified_report`. Assembles H1–H5 into one strict JSON inspection report while preserving each original component report and status. Missing/unknown components and non-finite values are rejected. A blocked component blocks the report; otherwise the report remains REVIEW_REQUIRED. Uncertainty remains diagnostic, not a pass/fail gate. No composite score or deployment-readiness claim is produced.
+
+## Step 7 — Offline Integration and Dashboard Surface
+Implemented in `app.analysis.phase_h_integration` with CLI `scripts/run_phase_h_integration.py`. An explicit versioned JSON manifest is converted into real H1–H5 reports and assembled by H6. Missing event cutoffs and uncertainty inputs remain `NOT_RUN`; no evidence, claims, or statistics are fabricated. The runner writes an atomic JSON artifact under `reports/research` by default. The dashboard reads that artifact through `GET /api/phase-h-report` and presents independent component statuses, claim-support counts, warnings, and freshness. It never runs research during a dashboard request. See `docs/PHASE_H_INTEGRATION_RUNNER.md` for the manifest contract.
 
 ## Non-goals
 No live data ingestion, broker/exchange order integration, strategy activation, parameter mutation, production database changes, or automatic investment recommendations.
