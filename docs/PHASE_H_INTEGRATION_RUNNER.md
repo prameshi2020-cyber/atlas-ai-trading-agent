@@ -70,3 +70,14 @@ The read-only dashboard exposes `GET /api/phase-h-report` and a Phase H card. It
 ## Validation
 
 Focused tests cover the orchestration path, blocked H1 propagation, H2 price alignment, H3 point-in-time selection, uncertainty diagnostics, missing inputs, atomic output, and dashboard freshness/safety validation. These are integration tests using controlled fixtures, not a claim that current market datasets have been validated.
+
+
+## Phase I local snapshot provenance registry
+
+Phase I adds an offline, hash-chained JSONL ledger for project-local observations of exact CSV bytes. See `docs/PHASE_I_SNAPSHOT_PROVENANCE.md` for scope, limitations, and registration commands. The ledger records `registered_at_utc`; it does not retroactively establish upstream capture time, provider identity, or historical point-in-time availability.
+
+Register snapshots with `scripts/register_research_snapshot.py`, then build the Phase H input with:
+
+    .venv\Scripts\python.exe scripts\build_phase_h_manifest.py --snapshot-registry data\research_snapshot_registry.jsonl
+
+The builder verifies the registry chain and exact BTC file match. A matching record improves local lineage traceability, but `point_in_time_verified` remains false and `source_verification` remains `unknown`; H1 remains blocked. If no exact match exists, filesystem mtime is explicitly described as unverified and is not treated as provenance.

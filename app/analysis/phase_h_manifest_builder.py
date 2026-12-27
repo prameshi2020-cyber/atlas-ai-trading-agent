@@ -15,6 +15,11 @@ import math
 from pathlib import Path
 from typing import Any, Sequence
 
+from app.analysis.snapshot_provenance import (
+    find_registered_snapshot,
+    load_snapshot_registry,
+)
+
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DATA_DIR = ROOT / "data" / "research_ohlcv_ext"
 DEFAULT_OUTPUT = ROOT / "reports" / "research" / "phase_h_input_latest.json"
@@ -68,9 +73,20 @@ def _load_ohlcv(path: Path) -> tuple[list[datetime], list[float], int, int, floa
 
 
 def _lineage(path: Path, symbol: str, timestamps: list[datetime],
-             closes: list[float], missing_ratio: float) -> dict[str, Any]:
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    retrieved = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+             closes: list[float], missing_ratio: float,
+             registered_snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
+    file_bytes = path.read_bytes()
+    digest = hashlib.sha256(file_bytes).hexdigest()
+    if registered_snapshot is not None:
+        retrieved = datetime.fromisoformat(registered_snapshot["registered_at_utc"])
+        source_note = (
+            f"; local snapshot registry id={registered_snapshot['snapshot_id']} "
+            f"record_hash={registered_snapshot['record_hash']} (local observation only)"
+        )
+    else:
+        # Retained for schema compatibility only; filesystem mtime is not provenance.
+        retrieved = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+        source_note = "; filesystem mtime only, not verified retrieval provenance"
     gaps = sum(
         1 for left, right in zip(timestamps, timestamps[1:])
         if (right - left).total_seconds() > 5400
@@ -79,14 +95,14 @@ def _lineage(path: Path, symbol: str, timestamps: list[datetime],
         "symbol": symbol,
         "asset_class": "GOLD" if symbol.startswith("PAXG") else "CRYPTO",
         "timeframe": "1h",
-        "source": f"local archived CSV: {path.name}; upstream provider lineage not independently verified",
+        "source": f"local archived CSV: {path.name}; upstream provider lineage not independently verified{source_note}",
         "dataset_sha256": digest,
         "row_count": len(timestamps),
         "start_at": timestamps[0].isoformat(),
         "end_at": timestamps[-1].isoformat(),
         "retrieved_at": retrieved.isoformat(),
         "point_in_time_verified": False,
-        "point_in_time_method": "Not verified: CSV contains candle timestamps but no immutable source vintages or system-availability timestamps.",
+        "point_in_time_method": "Not verified: local registration records only when exact bytes were observed by this project; it does not prove upstream capture time, source vintages, or historical system availability.",
         "revision_policy": "Unknown; source revision and correction history are not present in the archived CSV.",
         "source_verification": "unknown",
         "duplicate_timestamps": 0,
@@ -152,6 +168,7 @@ def build_local_ohlcv_manifest(
     data_dir: str | Path = DEFAULT_DATA_DIR,
     *,
     symbols: Sequence[str] = DEFAULT_SYMBOLS,
+    snapshot_registry_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Build manifest sections only from explicitly selected local hourly CSV files."""
     root = Path(data_dir).resolve()
@@ -170,8 +187,21 @@ def build_local_ohlcv_manifest(
 
     btc_timestamps, btc_closes, btc_path, btc_missing = loaded["BTCUSDT"]
     evidence_parts, returns = _descriptive_outcome(btc_timestamps, btc_closes)
+    registered_snapshot = None
+    if snapshot_registry_path is not None:
+        registry_records = load_snapshot_registry(snapshot_registry_path)
+        registered_snapshot = find_registered_snapshot(
+            registry_records,
+            relative_path=btc_path.resolve().relative_to(root).as_posix(),
+            symbol="BTCUSDT", timeframe="1h",
+            sha256=hashlib.sha256(btc_path.read_bytes()).hexdigest(),
+            size_bytes=btc_path.stat().st_size,
+        )
     evidence = {
-        "dataset": _lineage(btc_path, "BTCUSDT", btc_timestamps, btc_closes, btc_missing),
+        "dataset": _lineage(
+            btc_path, "BTCUSDT", btc_timestamps, btc_closes, btc_missing,
+            registered_snapshot=registered_snapshot,
+        ),
         "design": evidence_parts["design"],
         "outcome": evidence_parts["outcome"],
     }
@@ -234,11 +264,14 @@ def write_local_ohlcv_manifest(
     data_dir: str | Path = DEFAULT_DATA_DIR,
     *,
     symbols: Sequence[str] = DEFAULT_SYMBOLS,
+    snapshot_registry_path: str | Path | None = None,
 ) -> Path:
     target = Path(output_path).resolve()
     if target.suffix.lower() != ".json" or target.name.lower() in {"atlas.db", "market_feed.sqlite"}:
         raise ValueError("manifest output must be a dedicated JSON file")
-    manifest = build_local_ohlcv_manifest(data_dir, symbols=symbols)
+    manifest = build_local_ohlcv_manifest(
+        data_dir, symbols=symbols, snapshot_registry_path=snapshot_registry_path
+    )
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_name(target.name + ".tmp")
     try:
@@ -255,8 +288,13 @@ def main() -> int:
     parser.add_argument("--data-dir", default=str(DEFAULT_DATA_DIR))
     parser.add_argument("--output", default=str(DEFAULT_OUTPUT))
     parser.add_argument("--symbols", nargs="+", default=list(DEFAULT_SYMBOLS))
+    parser.add_argument("--snapshot-registry", default=None,
+                        help="Optional hash-chained local snapshot registry JSONL")
     args = parser.parse_args()
-    path = write_local_ohlcv_manifest(args.output, args.data_dir, symbols=args.symbols)
+    path = write_local_ohlcv_manifest(
+        args.output, args.data_dir, symbols=args.symbols,
+        snapshot_registry_path=args.snapshot_registry,
+    )
     print(json.dumps({"manifest": str(path), "symbols": [item.upper() for item in args.symbols],
                       "point_in_time_verified": False, "advisory_only": True,
                       "database_access": "none", "execution_authority": "none"}, indent=2))
