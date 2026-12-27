@@ -1,9 +1,9 @@
 # ATLAS Phase H — Multi-Asset Research Intelligence and Empirical Evidence
 
-Status: In progress — Steps 1, 2, and 3 implemented.
+Status: In progress — Steps 1, 2, 3, and 4 implemented.
 
 ## Safety
-All outputs are advisory-only. No live ingestion, broker, order, strategy activation, RiskState, StrategyEngine, Broker, Execution, scheduler, or production database changes. Market conventions, FX assumptions, event timestamps, and availability claims are caller-supplied and validated, not discovered.
+All outputs are advisory-only. No live ingestion, broker, order, strategy activation, RiskState, StrategyEngine, Broker, Execution, scheduler, or production database changes. Market conventions, FX assumptions, event timestamps, availability claims, statistical assumptions, and trial counts are caller-supplied and validated or disclosed, not independently discovered.
 
 ## Step 1 — Empirical Evidence Quality Gate
 Implemented in `app.analysis.research_evidence_quality`. It validates lineage, point-in-time assertions, chronology, train/test separation, walk-forward design, holdout, costs, benchmark, multiple testing, effective sample unit, and supplied metrics. Passing metadata checks do not prove a true or causal edge.
@@ -24,8 +24,18 @@ For each event and decision cutoff, only the latest vintage with both publicatio
 
 All event and availability timestamps are caller-supplied. The module cannot independently prove source publication times or historical ingestion latency. A structurally valid timeline is not proof of data provenance or economic relevance.
 
+## Step 4 — Empirical Uncertainty & Statistical Robustness
+Implemented in `app.analysis.empirical_uncertainty` and documented in `docs/PHASE_H_STEP_4_EMPIRICAL_UNCERTAINTY.md`.
+
+- Percentile bootstrap intervals for mean return or per-period Sharpe, with explicit IID or moving-block resampling and deterministic seed.
+- Holm, Bonferroni, and Benjamini–Hochberg adjustments for supplied p-values.
+- Deflated Sharpe probability against an approximate expected-maximum hurdle based on caller-supplied trial count and sample moments.
+- CSCV-style Probability of Backtest Overfitting using contiguous partitions and OOS rank of the in-sample winner.
+- Bartlett-style effective sample size estimate using an initial-positive autocorrelation sequence.
+
+These estimates have distinct assumptions and must remain visible separately. Trial-universe completeness, candidate completeness, sample unit, costs, and leakage-free chronology are caller responsibilities. DSR does not correct serial dependence internally; ESS is approximate; PBO is not a forecast of live failure. None proves causality, future profitability, or deployment suitability.
+
 ## Planned continuation
-4. Empirical uncertainty, bootstrap assumptions, multiple testing, and effective sample policy.
 5. Evidence-to-advisor bridge with explicit unsupported/uncertain claims.
 6. Unified Phase H reporting without opaque composite scores.
 
