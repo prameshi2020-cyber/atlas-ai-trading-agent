@@ -82,6 +82,10 @@ def _csv_metadata(file_bytes: bytes, filename: str) -> dict[str, Any]:
                 raise ValueError(f"{filename}:{line} {price_field} must be positive")
         if parsed_values["high"] < parsed_values["low"]:
             raise ValueError(f"{filename}:{line} high must be >= low")
+        if parsed_values["high"] < max(parsed_values["open"], parsed_values["close"]):
+            raise ValueError(f"{filename}:{line} high must be >= open and close")
+        if parsed_values["low"] > min(parsed_values["open"], parsed_values["close"]):
+            raise ValueError(f"{filename}:{line} low must be <= open and close")
         if parsed_values["volume"] < 0.0:
             raise ValueError(f"{filename}:{line} volume cannot be negative")
     if not timestamps:

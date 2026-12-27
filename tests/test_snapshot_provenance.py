@@ -184,6 +184,8 @@ def test_registry_rejects_invalid_record_schema_and_metadata(tmp_path, mutation,
         ({"open": "1", "high": "2", "low": "0.5", "close": "-1.5", "volume": "10"}, "close must be positive"),
         ({"open": "1", "high": "0.4", "low": "0.5", "close": "0.45", "volume": "10"}, "high must be >= low"),
         ({"open": "1", "high": "2", "low": "0.5", "close": "1.5", "volume": "-0.1"}, "volume cannot be negative"),
+        ({"open": "10", "high": "9", "low": "8", "close": "9", "volume": "10"}, "high must be >= open and close"),
+        ({"open": "10", "high": "13", "low": "11", "close": "12", "volume": "10"}, "low must be <= open and close"),
     ],
 )
 def test_registration_rejects_invalid_ohlcv_sanity(tmp_path, values, message):

@@ -667,85 +667,43 @@ def test_fee_affordability_floating_point_boundary():
     assert total_cost <= 100.10
 
 
-def test_fee_rate_times_100_not_equal_fee_pct():
-    """
-    fee_rate * 100 does not exactly reproduce fee_pct.
-    Example: fee_pct=0.133333... (1/7.5), fee_rate=0.001333...
-    The implementation should use fee_pct for verification, not fee_rate*100.
-    """
-    # fee_pct=1/7.5 ≈ 0.133333..., fee_rate=0.001333...
-    # If we used fee_rate*100 = 0.1333... for verification, it might differ
-    # The implementation should use the provided fee_pct directly.
-    fee_pct = 1.0 / 7.5  # 0.133333...
-    fee_rate = fee_pct / 100.0
-    # These are exactly equal in Python float, so let's use a case where they differ
-    # Actually, fee_rate is always fee_pct/100 in our implementation.
-    # The point is: if someone passes contradictory values, fee_pct wins.
-    # Let's test that fee_pct is used for verification, not fee_rate*100.
-    quantity, risk_amount, notional = calculate_position_size(
-        equity=10_000.0,
-        entry_price=100.0,
-        stop_price=99.0,
-        risk_per_trade=0.01,
-        fee_rate=0.001,  # implies 0.10%
-        fee_pct=0.15,    # but actual fee is 0.15% - contradictory!
-        cash_available=100.15,
-    )
-    # Should use fee_pct=0.15 for verification
-    # 1 unit: notional=100, fee=0.15, total=100.15 <= 100.15 -> allowed
-    assert quantity == pytest.approx(1.0)
-    notional = quantity * 100.0
-    fee = notional * 0.15 / 100.0
-    total_cost = notional + fee
-    assert total_cost <= 100.15
+def test_fee_rate_times_100_conflict_is_rejected():
+    with pytest.raises(ValueError, match="fee_pct and fee_rate conflict"):
+        calculate_position_size(
+            equity=10_000.0,
+            entry_price=100.0,
+            stop_price=99.0,
+            risk_per_trade=0.01,
+            fee_rate=0.001,
+            fee_pct=0.15,
+            cash_available=100.15,
+        )
 
 
-def test_contradictory_fee_inputs_uses_fee_pct():
-    """
-    When fee_rate and fee_pct are both provided but inconsistent,
-    fee_pct is the authoritative source (matches broker's stored value).
-    The function should recompute fee_rate from fee_pct for consistency.
-    """
-    # fee_rate=0.001 (0.1%), fee_pct=0.20 (0.2%) - contradictory
-    # Implementation should use fee_pct for both estimation and verification
-    quantity, risk_amount, notional = calculate_position_size(
-        equity=10_000.0,
-        entry_price=100.0,
-        stop_price=99.0,
-        risk_per_trade=0.01,
-        fee_rate=0.001,
-        fee_pct=0.20,
-        cash_available=100.20,
-    )
-    # Should use fee_pct=0.20 for cash cap estimation: 100.20 / (100 * 1.002) ≈ 1.0
-    assert quantity == pytest.approx(1.0)
-    # Verification uses fee_pct=0.20: notional=100, fee=0.20, total=100.20 <= 100.20
-    notional = quantity * 100.0
-    fee = notional * 0.20 / 100.0
-    total_cost = notional + fee
-    assert total_cost <= 100.20
+def test_contradictory_fee_inputs_are_rejected():
+    with pytest.raises(ValueError, match="fee_pct and fee_rate conflict"):
+        calculate_position_size(
+            equity=10_000.0,
+            entry_price=100.0,
+            stop_price=99.0,
+            risk_per_trade=0.01,
+            fee_rate=0.001,
+            fee_pct=0.20,
+            cash_available=100.20,
+        )
 
 
-def test_fee_affordability_zero_fee_pct_positive_fee_rate():
-    """
-    fee_pct=0.0 but fee_rate>0 (legacy caller confusion).
-    Should use fee_pct=0.0 for verification.
-    """
-    quantity, risk_amount, notional = calculate_position_size(
-        equity=10_000.0,
-        entry_price=100.0,
-        stop_price=99.0,
-        risk_per_trade=0.01,
-        fee_rate=0.001,
-        fee_pct=0.0,
-        cash_available=50.0,
-    )
-    # fee_pct=0.0 is authoritative: zero fee
-    # cash_quantity = 50 / 100 = 0.5
-    assert quantity == pytest.approx(0.5)
-    assert notional == pytest.approx(50.0)
-    # Zero fee verification: notional <= cash
-    assert notional <= 50.0
+def test_zero_fee_pct_conflicting_with_positive_fee_rate_is_rejected():
+    with pytest.raises(ValueError, match="fee_pct and fee_rate conflict"):
+        calculate_position_size(
+            equity=10_000.0,
+            entry_price=100.0,
+            stop_price=99.0,
+            risk_per_trade=0.01,
+            fee_rate=0.001,
+            fee_pct=0.0,
+            cash_available=50.0,
+        )
 
 
 def test_fee_affordability_none_fee_pct_zero_fee_rate():

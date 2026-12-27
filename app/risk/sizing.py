@@ -8,6 +8,12 @@ def _resolve_fee_pct(
     fee_rate: float,
     fee_pct: float | None,
 ) -> float:
+    """Resolve fee units: fee_rate is fractional, fee_pct is percentage points.
+
+    When both are supplied, a positive fee_rate must agree with fee_pct after
+    conversion. A zero fee_rate permits fee_pct-only legacy callers; conflicting
+    non-zero values fail closed instead of silently selecting one.
+    """
     if isinstance(fee_rate, bool) or not isinstance(fee_rate, (int, float)) or not math.isfinite(fee_rate):
         raise ValueError("fee_rate must be finite")
     if fee_rate < 0:
