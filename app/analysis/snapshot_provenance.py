@@ -10,12 +10,14 @@ from __future__ import annotations
 from contextlib import contextmanager
 import csv
 from datetime import datetime, timezone
+import errno
 import hashlib
 import io
 import json
 import math
 import os
 import re
+import time
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -63,6 +65,7 @@ def _csv_metadata(file_bytes: bytes, filename: str) -> dict[str, Any]:
             raise ValueError(f"{filename}:{line} timestamp is not strictly increasing")
         previous = stamp
         timestamps.append(stamp)
+        parsed_values: dict[str, float] = {}
         for field in ("open", "high", "low", "close", "volume"):
             raw_value = row.get(field)
             if raw_value is None or not str(raw_value).strip():
@@ -73,6 +76,14 @@ def _csv_metadata(file_bytes: bytes, filename: str) -> dict[str, Any]:
                 raise ValueError(f"{filename}:{line} {field} must be numeric") from exc
             if not math.isfinite(numeric_value):
                 raise ValueError(f"{filename}:{line} {field} must be finite")
+            parsed_values[field] = numeric_value
+        for price_field in ("open", "high", "low", "close"):
+            if parsed_values[price_field] <= 0.0:
+                raise ValueError(f"{filename}:{line} {price_field} must be positive")
+        if parsed_values["high"] < parsed_values["low"]:
+            raise ValueError(f"{filename}:{line} high must be >= low")
+        if parsed_values["volume"] < 0.0:
+            raise ValueError(f"{filename}:{line} volume cannot be negative")
     if not timestamps:
         raise ValueError(f"{filename} contains no data rows")
     return {
@@ -91,13 +102,16 @@ def _registry_lock(registry: Path) -> Iterator[None]:
     try:
         if os.name == "nt":
             import msvcrt
-            handle.seek(0)
-            if handle.read(1) == b"":
+            deadline = time.monotonic() + 30.0
+            while True:
                 handle.seek(0)
-                handle.write(b"0")
-                handle.flush()
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+                try:
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError as exc:
+                    if exc.errno not in (errno.EACCES, errno.EDEADLK) or time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.01)
             try:
                 yield
             finally:
@@ -114,11 +128,8 @@ def _registry_lock(registry: Path) -> Iterator[None]:
         handle.close()
 
 
-def load_snapshot_registry(registry_path: str | Path = DEFAULT_REGISTRY) -> list[dict[str, Any]]:
-    """Read and fully verify the JSONL hash chain; malformed/tampered data fails closed."""
-    path = Path(registry_path).resolve()
-    if path.name.lower() in {"atlas.db", "market_feed.sqlite"} or path.suffix.lower() != ".jsonl":
-        raise ValueError("snapshot registry must be a dedicated .jsonl file, never a database")
+def _load_snapshot_registry_unlocked(path: Path) -> list[dict[str, Any]]:
+    """Read and fully verify the JSONL hash chain without acquiring the lock."""
     if not path.exists():
         return []
     records: list[dict[str, Any]] = []
@@ -174,6 +185,17 @@ def load_snapshot_registry(registry_path: str | Path = DEFAULT_REGISTRY) -> list
     return records
 
 
+def load_snapshot_registry(registry_path: str | Path = DEFAULT_REGISTRY) -> list[dict[str, Any]]:
+    """Read and fully verify the JSONL hash chain; malformed/tampered data fails closed."""
+    path = Path(registry_path).resolve()
+    if path.name.lower() in {"atlas.db", "market_feed.sqlite"} or path.suffix.lower() != ".jsonl":
+        raise ValueError("snapshot registry must be a dedicated .jsonl file, never a database")
+    if not path.exists():
+        return []
+    with _registry_lock(path):
+        return _load_snapshot_registry_unlocked(path)
+
+
 def register_snapshot(
     file_path: str | Path,
     *,
@@ -216,7 +238,7 @@ def register_snapshot(
         **metadata, "capture_tool": capture_tool, "capture_version": capture_version,
     }
     with _registry_lock(registry):
-        existing = load_snapshot_registry(registry)
+        existing = _load_snapshot_registry_unlocked(registry)
         for record in existing:
             if record["snapshot_id"] == snapshot_id:
                 if all(record.get(key) == immutable[key] for key in _IMMUTABLE_FIELDS):

@@ -171,3 +171,150 @@ def test_registry_rejects_invalid_record_schema_and_metadata(tmp_path, mutation,
     registry.write_text(json.dumps(record) + "\n", encoding="utf-8")
     with pytest.raises(ValueError, match=message):
         load_snapshot_registry(registry)
+
+
+
+@pytest.mark.parametrize(
+    ("values", "message"),
+    [
+        ({"open": "0", "high": "2", "low": "0.5", "close": "1.5", "volume": "10"}, "open must be positive"),
+        ({"open": "-1", "high": "2", "low": "0.5", "close": "1.5", "volume": "10"}, "open must be positive"),
+        ({"open": "1", "high": "-2", "low": "-3", "close": "1.5", "volume": "10"}, "high must be positive"),
+        ({"open": "1", "high": "2", "low": "0", "close": "1.5", "volume": "10"}, "low must be positive"),
+        ({"open": "1", "high": "2", "low": "0.5", "close": "-1.5", "volume": "10"}, "close must be positive"),
+        ({"open": "1", "high": "0.4", "low": "0.5", "close": "0.45", "volume": "10"}, "high must be >= low"),
+        ({"open": "1", "high": "2", "low": "0.5", "close": "1.5", "volume": "-0.1"}, "volume cannot be negative"),
+    ],
+)
+def test_registration_rejects_invalid_ohlcv_sanity(tmp_path, values, message):
+    root = tmp_path / "data"
+    root.mkdir()
+    source = root / "BTCUSDT_1h.csv"
+    source.write_text(
+        "timestamp,open,high,low,close,volume\n"
+        f"2025-01-01T00:00:00+00:00,{values['open']},{values['high']},"
+        f"{values['low']},{values['close']},{values['volume']}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match=message):
+        register(source, root, tmp_path / "registry.jsonl")
+
+
+def test_registration_allows_zero_volume_and_equal_high_low(tmp_path):
+    root = tmp_path / "data"
+    root.mkdir()
+    source = root / "BTCUSDT_1h.csv"
+    source.write_text(
+        "timestamp,open,high,low,close,volume\n"
+        "2025-01-01T00:00:00+00:00,10,10,10,10,0\n",
+        encoding="utf-8",
+    )
+    record = register(source, root, tmp_path / "registry.jsonl")
+    assert record["row_count"] == 1
+
+
+def test_registration_rejects_symlink_escape_from_root(tmp_path):
+    root = tmp_path / "data"
+    root.mkdir()
+    outside = tmp_path / "outside.csv"
+    write_csv(outside)
+    link = root / "linked.csv"
+    try:
+        link.symlink_to(outside)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are unavailable on this Windows configuration")
+    with pytest.raises(ValueError, match="inside the declared data root"):
+        register(link, root, tmp_path / "registry.jsonl")
+
+
+def test_registry_rejects_traversal_relative_path(tmp_path):
+    root = tmp_path / "data"
+    root.mkdir()
+    source = root / "BTCUSDT_1h.csv"
+    registry = tmp_path / "registry.jsonl"
+    write_csv(source)
+    register(source, root, registry)
+    record = json.loads(registry.read_text(encoding="utf-8"))
+    record["relative_path"] = "../outside.csv"
+    registry.write_text(json.dumps(record) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="unsafe relative_path"):
+        load_snapshot_registry(registry)
+
+
+def test_registry_rejects_blank_lines_and_malformed_jsonl_tail(tmp_path):
+    root = tmp_path / "data"
+    root.mkdir()
+    source = root / "BTCUSDT_1h.csv"
+    registry = tmp_path / "registry.jsonl"
+    write_csv(source)
+    register(source, root, registry)
+    complete = registry.read_bytes()
+
+    registry.write_bytes(complete + b"\n")
+    with pytest.raises(ValueError, match="blank line"):
+        load_snapshot_registry(registry)
+
+    registry.write_bytes(complete + b"{corrupt\n")
+    with pytest.raises(ValueError, match="invalid JSON"):
+        load_snapshot_registry(registry)
+
+
+@pytest.mark.parametrize(
+    ("mutation", "message"),
+    [
+        (lambda record: record.update(record_version=True), "record_version"),
+        (lambda record: record.update(row_count=True), "row_count"),
+    ],
+)
+def test_registry_rejects_bool_as_int_fields(tmp_path, mutation, message):
+    root = tmp_path / "data"
+    root.mkdir()
+    source = root / "BTCUSDT_1h.csv"
+    registry = tmp_path / "registry.jsonl"
+    write_csv(source)
+    register(source, root, registry)
+    record = json.loads(registry.read_text(encoding="utf-8"))
+    mutation(record)
+    registry.write_text(json.dumps(record) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=message):
+        load_snapshot_registry(registry)
+
+
+def test_concurrent_registration_is_serialized_and_chain_valid(tmp_path):
+    import threading
+
+    root = tmp_path / "data"
+    root.mkdir()
+    registry = tmp_path / "registry.jsonl"
+    worker_count = 4
+    files = []
+    for idx in range(worker_count):
+        csv_path = root / f"BTCUSDT_1h_{idx}.csv"
+        write_csv(csv_path, rows=2 + idx)
+        files.append((csv_path, f"btc-concurrent-{idx:03d}"))
+
+    barrier = threading.Barrier(worker_count)
+    errors = []
+    results = []
+    results_lock = threading.Lock()
+
+    def worker(csv_path, snap_id):
+        try:
+            barrier.wait(timeout=10)
+            rec = register(csv_path, root, registry, snapshot_id=snap_id)
+            with results_lock:
+                results.append(rec)
+        except Exception as exc:  # pragma: no cover - asserted empty below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=item) for item in files]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+
+    assert errors == []
+    assert len(results) == worker_count
+    loaded = load_snapshot_registry(registry)
+    assert len(loaded) == worker_count
+    assert {r["snapshot_id"] for r in loaded} == {snap_id for _, snap_id in files}
