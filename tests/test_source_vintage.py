@@ -1,0 +1,155 @@
+from datetime import datetime, timedelta, timezone
+import json
+
+import pytest
+
+from app.analysis.source_vintage import (
+    capture_source_vintage,
+    load_source_vintage_registry,
+    resolve_source_vintage_as_of,
+)
+
+
+def capture(source, root, registry, *, logical="btc-1h-2025-01-01", revision_of=None,
+            published=None, request="params-v1"):
+    return capture_source_vintage(
+        source, logical_record_id=logical, provider="ExampleFeed",
+        source_endpoint="/v1/ohlcv", instrument="BTCUSDT", timeframe="1h",
+        retrieval_tool="atlas-import", retrieval_version="1.0",
+        request_fingerprint=request, published_at_utc=published,
+        revision_of=revision_of, artifact_root=root, registry_path=registry,
+    )
+
+
+def test_capture_assigns_observation_time_and_content_addressed_artifact(tmp_path):
+    source = tmp_path / "response.json"
+    source.write_bytes(b'{"close":100}')
+    root, registry = tmp_path / "objects", tmp_path / "vintages.jsonl"
+
+    record = capture(source, root, registry)
+    assert record["first_seen_at_utc"].endswith("+00:00")
+    assert record["availability_status"] == "LOCAL_CAPTURE_OBSERVED"
+    assert record["point_in_time_verified"] is False
+    assert record["publication_timestamp_status"] == "NOT_PROVIDED"
+    assert (root / record["artifact_path"]).read_bytes() == source.read_bytes()
+    assert "captured_at_utc" not in record
+
+
+def test_provider_publication_timestamp_is_only_an_unverified_claim(tmp_path):
+    source = tmp_path / "response.json"
+    source.write_text('{"x":1}', encoding="utf-8")
+    record = capture(source, tmp_path / "objects", tmp_path / "vintages.jsonl",
+                     published="2024-01-01T00:00:00Z")
+    assert record["published_at_utc"] == "2024-01-01T00:00:00+00:00"
+    assert record["publication_timestamp_status"] == "PROVIDER_DECLARED_UNVERIFIED"
+    assert record["first_seen_at_utc"] != record["published_at_utc"]
+    assert record["point_in_time_verified"] is False
+
+
+def test_as_of_resolver_excludes_future_revision_and_selects_latest_eligible(tmp_path):
+    source = tmp_path / "response.json"
+    root, registry = tmp_path / "objects", tmp_path / "vintages.jsonl"
+    source.write_text('{"close":100}', encoding="utf-8")
+    first = capture(source, root, registry)
+    source.write_text('{"close":101}', encoding="utf-8")
+    second = capture(source, root, registry, revision_of=first["version_id"])
+
+    records = load_source_vintage_registry(registry, artifact_root=root)
+    before_second = (datetime.fromisoformat(second["first_seen_at_utc"]) -
+                     timedelta(microseconds=1)).isoformat()
+    assert resolve_source_vintage_as_of(
+        records, logical_record_id=first["logical_record_id"],
+        decision_cutoff_utc=before_second,
+    )["version_id"] == first["version_id"]
+    assert resolve_source_vintage_as_of(
+        records, logical_record_id=first["logical_record_id"],
+        decision_cutoff_utc=second["first_seen_at_utc"],
+    )["version_id"] == second["version_id"]
+
+
+def test_as_of_returns_none_when_no_version_was_observed_by_cutoff(tmp_path):
+    source = tmp_path / "response.json"
+    source.write_text("data", encoding="utf-8")
+    record = capture(source, tmp_path / "objects", tmp_path / "vintages.jsonl")
+    records = load_source_vintage_registry(
+        tmp_path / "vintages.jsonl", artifact_root=tmp_path / "objects"
+    )
+    cutoff = (datetime.fromisoformat(record["first_seen_at_utc"]) -
+              timedelta(seconds=1)).isoformat()
+    assert resolve_source_vintage_as_of(
+        records, logical_record_id=record["logical_record_id"],
+        decision_cutoff_utc=cutoff,
+    ) is None
+
+
+def test_revisions_must_extend_latest_version(tmp_path):
+    source = tmp_path / "response.json"
+    root, registry = tmp_path / "objects", tmp_path / "vintages.jsonl"
+    source.write_text("v1", encoding="utf-8")
+    first = capture(source, root, registry)
+    source.write_text("v2", encoding="utf-8")
+    with pytest.raises(ValueError, match="revision_of must equal"):
+        capture(source, root, registry)
+    second = capture(source, root, registry, revision_of=first["version_id"])
+    source.write_text("v3", encoding="utf-8")
+    with pytest.raises(ValueError, match="revision_of must equal"):
+        capture(source, root, registry, revision_of=first["version_id"])
+    third = capture(source, root, registry, revision_of=second["version_id"])
+    assert third["revision_of"] == second["version_id"]
+
+
+def test_identical_capture_is_idempotent(tmp_path):
+    source = tmp_path / "response.json"
+    source.write_text("same", encoding="utf-8")
+    root, registry = tmp_path / "objects", tmp_path / "vintages.jsonl"
+    first = capture(source, root, registry)
+    second = capture(source, root, registry)
+    assert first == second
+    assert len(load_source_vintage_registry(registry, artifact_root=root)) == 1
+
+
+def test_registry_chain_tampering_fails_closed(tmp_path):
+    source = tmp_path / "response.json"
+    source.write_text("data", encoding="utf-8")
+    root, registry = tmp_path / "objects", tmp_path / "vintages.jsonl"
+    capture(source, root, registry)
+    payload = json.loads(registry.read_text(encoding="utf-8"))
+    payload["provider"] = "rewritten"
+    registry.write_text(json.dumps(payload) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="hash chain failed"):
+        load_source_vintage_registry(registry, artifact_root=root)
+
+
+def test_artifact_tampering_fails_closed(tmp_path):
+    source = tmp_path / "response.json"
+    source.write_text("data", encoding="utf-8")
+    root, registry = tmp_path / "objects", tmp_path / "vintages.jsonl"
+    record = capture(source, root, registry)
+    (root / record["artifact_path"]).write_text("changed", encoding="utf-8")
+    with pytest.raises(ValueError, match="artifact integrity failed"):
+        load_source_vintage_registry(registry, artifact_root=root)
+
+
+def test_missing_artifact_fails_closed(tmp_path):
+    source = tmp_path / "response.json"
+    source.write_text("data", encoding="utf-8")
+    root, registry = tmp_path / "objects", tmp_path / "vintages.jsonl"
+    capture(source, root, registry)
+    (root / "objects").joinpath(next((root / "objects").iterdir()).name).unlink()
+    with pytest.raises(ValueError, match="artifact is missing"):
+        load_source_vintage_registry(registry, artifact_root=root)
+
+
+def test_naive_cutoff_is_rejected(tmp_path):
+    with pytest.raises(ValueError, match="timezone offset"):
+        resolve_source_vintage_as_of(
+            [], logical_record_id="x", decision_cutoff_utc="2025-01-01T00:00:00"
+        )
+
+
+def test_registry_requires_timezone_aware_provider_timestamp(tmp_path):
+    source = tmp_path / "response.json"
+    source.write_text("data", encoding="utf-8")
+    with pytest.raises(ValueError, match="timezone offset"):
+        capture(source, tmp_path / "objects", tmp_path / "vintages.jsonl",
+                published="2025-01-01T00:00:00")

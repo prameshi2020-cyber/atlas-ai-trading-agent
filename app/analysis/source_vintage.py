@@ -1,0 +1,285 @@
+"""Append-only source-vintage capture and as-of resolution for research artifacts.
+
+A capture timestamp is assigned by this process at ingestion time. Provider
+publication timestamps are retained as unverified source claims. This module
+does not authenticate providers or establish trusted-clock attestation.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import tempfile
+from typing import Any, Iterator
+
+from app.analysis.snapshot_provenance import _aware_timestamp, _canonical, _sha256
+
+ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_ARTIFACT_ROOT = ROOT / "data" / "research_source_vintages"
+DEFAULT_REGISTRY = ROOT / "data" / "research_source_vintages.jsonl"
+
+
+@contextmanager
+def _lock(path: Path) -> Iterator[None]:
+    lock_path = path.with_name(path.name + ".lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    handle = lock_path.open("a+b")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0)
+            if handle.read(1) == b"":
+                handle.seek(0)
+                handle.write(b"0")
+                handle.flush()
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    finally:
+        handle.close()
+
+
+def _required_text(value: str, label: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{label} must be non-empty text")
+    return value.strip()
+
+
+def _safe_registry(path: str | Path) -> Path:
+    result = Path(path).resolve()
+    if result.suffix.lower() != ".jsonl" or result.name.lower() in {"atlas.db", "market_feed.sqlite"}:
+        raise ValueError("source-vintage registry must be a dedicated .jsonl file")
+    return result
+
+
+def load_source_vintage_registry(
+    registry_path: str | Path = DEFAULT_REGISTRY,
+    *,
+    artifact_root: str | Path = DEFAULT_ARTIFACT_ROOT,
+    verify_artifacts: bool = True,
+) -> list[dict[str, Any]]:
+    """Validate the full append-only hash chain and, by default, every stored object."""
+    registry = _safe_registry(registry_path)
+    root = Path(artifact_root).resolve()
+    if not registry.exists():
+        return []
+    raw_bytes = registry.read_bytes()
+    if raw_bytes and not raw_bytes.endswith(b"\n"):
+        raise ValueError("source-vintage registry ends with an incomplete record")
+    records: list[dict[str, Any]] = []
+    previous_hash = "0" * 64
+    versions: dict[str, dict[str, Any]] = {}
+    latest_by_logical: dict[str, str] = {}
+    first_seen_by_logical: dict[str, datetime] = {}
+    for line_number, raw in enumerate(raw_bytes.splitlines(), start=1):
+        if not raw.strip():
+            raise ValueError(f"source-vintage registry has a blank line at {line_number}")
+        try:
+            record = json.loads(raw.decode("utf-8"))
+        except (UnicodeError, json.JSONDecodeError) as exc:
+            raise ValueError(f"source-vintage registry line {line_number} is invalid JSON") from exc
+        if not isinstance(record, dict):
+            raise ValueError(f"source-vintage registry line {line_number} must be an object")
+        body = {key: value for key, value in record.items() if key != "record_hash"}
+        if record.get("previous_record_hash") != previous_hash or record.get("record_hash") != _sha256(_canonical(body)):
+            raise ValueError(f"source-vintage hash chain failed at line {line_number}")
+        version_id = record.get("version_id")
+        logical_id = record.get("logical_record_id")
+        if not isinstance(version_id, str) or not version_id or version_id in versions:
+            raise ValueError(f"source-vintage duplicate or invalid version_id at line {line_number}")
+        if not isinstance(logical_id, str) or not logical_id:
+            raise ValueError(f"source-vintage invalid logical_record_id at line {line_number}")
+        first_seen = _aware_timestamp(str(record.get("first_seen_at_utc", "")), label=f"line {line_number} first_seen_at_utc")
+        previous_seen = first_seen_by_logical.get(logical_id)
+        if previous_seen is not None and first_seen <= previous_seen:
+            raise ValueError(f"source-vintage first-seen timestamps are not increasing at line {line_number}")
+        first_seen_by_logical[logical_id] = first_seen
+        published = record.get("published_at_utc")
+        if published is not None:
+            _aware_timestamp(str(published), label=f"line {line_number} published_at_utc")
+        parent = record.get("revision_of")
+        expected_parent = latest_by_logical.get(logical_id)
+        if parent != expected_parent:
+            raise ValueError(f"source-vintage revision chain is invalid at line {line_number}")
+        versions[version_id] = record
+        latest_by_logical[logical_id] = version_id
+        records.append(record)
+        previous_hash = record["record_hash"]
+        if verify_artifacts:
+            relative = Path(str(record.get("artifact_path", "")))
+            if relative.is_absolute() or ".." in relative.parts:
+                raise ValueError(f"source-vintage artifact path escapes root at line {line_number}")
+            artifact = (root / relative).resolve()
+            try:
+                artifact.relative_to(root)
+            except ValueError as exc:
+                raise ValueError(f"source-vintage artifact path escapes root at line {line_number}") from exc
+            if not artifact.is_file():
+                raise ValueError(f"source-vintage artifact is missing at line {line_number}")
+            data = artifact.read_bytes()
+            if len(data) != record.get("size_bytes") or _sha256(data) != record.get("sha256"):
+                raise ValueError(f"source-vintage artifact integrity failed at line {line_number}")
+    return records
+
+
+def capture_source_vintage(
+    source_file: str | Path,
+    *,
+    logical_record_id: str,
+    provider: str,
+    source_endpoint: str,
+    instrument: str,
+    timeframe: str,
+    retrieval_tool: str,
+    retrieval_version: str,
+    request_fingerprint: str,
+    source_version_id: str | None = None,
+    published_at_utc: str | None = None,
+    revision_of: str | None = None,
+    artifact_root: str | Path = DEFAULT_ARTIFACT_ROOT,
+    registry_path: str | Path = DEFAULT_REGISTRY,
+) -> dict[str, Any]:
+    """Capture exact bytes now; never accepts a caller-supplied first-seen timestamp."""
+    source = Path(source_file).resolve()
+    if not source.is_file():
+        raise FileNotFoundError(source)
+    logical_record_id = _required_text(logical_record_id, "logical_record_id")
+    provider = _required_text(provider, "provider")
+    source_endpoint = _required_text(source_endpoint, "source_endpoint")
+    instrument = _required_text(instrument, "instrument").upper()
+    timeframe = _required_text(timeframe, "timeframe")
+    retrieval_tool = _required_text(retrieval_tool, "retrieval_tool")
+    retrieval_version = _required_text(retrieval_version, "retrieval_version")
+    request_fingerprint = _required_text(request_fingerprint, "request_fingerprint")
+    if source_version_id is not None:
+        source_version_id = _required_text(source_version_id, "source_version_id")
+    if published_at_utc is not None:
+        published_at_utc = _aware_timestamp(published_at_utc, label="published_at_utc").isoformat()
+
+    payload = source.read_bytes()
+    digest = _sha256(payload)
+    size = len(payload)
+    root = Path(artifact_root).resolve()
+    registry = _safe_registry(registry_path)
+    object_rel = Path("objects") / f"{digest}.bin"
+    object_path = root / object_rel
+    root.mkdir(parents=True, exist_ok=True)
+    try:
+        object_path.resolve().relative_to(root)
+    except ValueError as exc:
+        raise ValueError("content-addressed artifact path escapes artifact root") from exc
+
+    with _lock(registry):
+        records = load_source_vintage_registry(registry, artifact_root=root)
+        logical_records = [r for r in records if r["logical_record_id"] == logical_record_id]
+        latest = logical_records[-1] if logical_records else None
+        if latest and latest["sha256"] == digest:
+            same = all(latest.get(key) == value for key, value in {
+                "provider": provider, "source_endpoint": source_endpoint,
+                "instrument": instrument, "timeframe": timeframe,
+                "retrieval_tool": retrieval_tool, "retrieval_version": retrieval_version,
+                "request_fingerprint": request_fingerprint,
+                "source_version_id": source_version_id, "published_at_utc": published_at_utc,
+            }.items())
+            if same and revision_of in (None, latest["version_id"]):
+                return latest
+        expected_parent = latest["version_id"] if latest else None
+        if revision_of != expected_parent:
+            raise ValueError(
+                "revision_of must equal the latest version_id for this logical_record_id "
+                f"(expected {expected_parent!r})"
+            )
+        if not object_path.exists():
+            object_path.parent.mkdir(parents=True, exist_ok=True)
+            fd, temporary_name = tempfile.mkstemp(prefix="capture-", dir=object_path.parent)
+            try:
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(payload)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                Path(temporary_name).replace(object_path)
+            finally:
+                if Path(temporary_name).exists():
+                    Path(temporary_name).unlink()
+        elif _sha256(object_path.read_bytes()) != digest:
+            raise ValueError("content-addressed artifact path already exists with different bytes")
+
+        observed_dt = datetime.now(timezone.utc)
+        if latest and observed_dt <= _aware_timestamp(
+            latest["first_seen_at_utc"], label="latest first_seen_at_utc"
+        ):
+            raise ValueError("system clock did not advance beyond the latest observed version")
+        observed = observed_dt.isoformat()
+        identity = {
+            "logical_record_id": logical_record_id, "sha256": digest,
+            "provider": provider, "source_endpoint": source_endpoint,
+            "instrument": instrument, "timeframe": timeframe,
+            "source_version_id": source_version_id, "published_at_utc": published_at_utc,
+            "retrieval_tool": retrieval_tool, "retrieval_version": retrieval_version,
+            "request_fingerprint": request_fingerprint,
+            "revision_of": expected_parent,
+        }
+        version_id = "sv-" + _sha256(_canonical(identity))[:24]
+        if any(r["version_id"] == version_id for r in records):
+            raise ValueError("source-vintage version ID collision or duplicate revision")
+        body = {
+            "record_version": 1,
+            "version_id": version_id,
+            **identity,
+            "artifact_path": object_rel.as_posix(),
+            "size_bytes": size,
+            "first_seen_at_utc": observed,
+            "publication_timestamp_status": (
+                "PROVIDER_DECLARED_UNVERIFIED" if published_at_utc else "NOT_PROVIDED"
+            ),
+            "availability_status": "LOCAL_CAPTURE_OBSERVED",
+            "point_in_time_verified": False,
+            "previous_record_hash": records[-1]["record_hash"] if records else "0" * 64,
+        }
+        record = {**body, "record_hash": _sha256(_canonical(body))}
+        registry.parent.mkdir(parents=True, exist_ok=True)
+        with registry.open("ab") as handle:
+            handle.write(_canonical(record) + b"\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        return record
+
+
+def resolve_source_vintage_as_of(
+    records: list[dict[str, Any]],
+    *,
+    logical_record_id: str,
+    decision_cutoff_utc: str,
+) -> dict[str, Any] | None:
+    """Return the latest observed revision no later than the requested cutoff."""
+    cutoff = _aware_timestamp(decision_cutoff_utc, label="decision_cutoff_utc")
+    eligible = [
+        record for record in records
+        if record.get("logical_record_id") == logical_record_id
+        and _aware_timestamp(str(record["first_seen_at_utc"]), label="first_seen_at_utc") <= cutoff
+    ]
+    if not eligible:
+        return None
+    eligible.sort(key=lambda item: _aware_timestamp(item["first_seen_at_utc"], label="first_seen_at_utc"))
+    if len(eligible) > 1:
+        left = _aware_timestamp(eligible[-2]["first_seen_at_utc"], label="first_seen_at_utc")
+        right = _aware_timestamp(eligible[-1]["first_seen_at_utc"], label="first_seen_at_utc")
+        if left == right:
+            raise ValueError("ambiguous source-vintage versions share the same first-seen timestamp")
+    result = eligible[-1]
+    return {**result, "as_of_cutoff_utc": cutoff.isoformat(), "point_in_time_verified": False}
