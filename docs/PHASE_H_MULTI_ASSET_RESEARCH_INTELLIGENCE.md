@@ -1,9 +1,9 @@
 # ATLAS Phase H — Multi-Asset Research Intelligence and Empirical Evidence
 
-Status: In progress — Steps 1, 2, 3, and 4 implemented.
+Status: In progress — Steps 1, 2, 3, 4, and 5 implemented.
 
 ## Safety
-All outputs are advisory-only. No live ingestion, broker, order, strategy activation, RiskState, StrategyEngine, Broker, Execution, scheduler, or production database changes. Market conventions, FX assumptions, event timestamps, availability claims, statistical assumptions, and trial counts are caller-supplied and validated or disclosed, not independently discovered.
+All outputs are advisory-only. No live ingestion, broker, order, strategy activation, RiskState, StrategyEngine, Broker, Execution, scheduler, or production database changes. Market conventions, FX assumptions, event timestamps, availability claims, statistical assumptions, trial counts, gate status, and uncertainty metadata are caller-supplied and validated or disclosed, not independently discovered.
 
 ## Step 1 — Empirical Evidence Quality Gate
 Implemented in `app.analysis.research_evidence_quality`. It validates lineage, point-in-time assertions, chronology, train/test separation, walk-forward design, holdout, costs, benchmark, multiple testing, effective sample unit, and supplied metrics. Passing metadata checks do not prove a true or causal edge.
@@ -35,8 +35,14 @@ Implemented in `app.analysis.empirical_uncertainty` and documented in `docs/PHAS
 
 These estimates have distinct assumptions and must remain visible separately. Trial-universe completeness, candidate completeness, sample unit, costs, and leakage-free chronology are caller responsibilities. DSR does not correct serial dependence internally; ESS is approximate; PBO is not a forecast of live failure. None proves causality, future profitability, or deployment suitability.
 
+## Step 5 — Evidence-to-Advisor Bridge
+Implemented in `app.analysis.evidence_advisor_bridge` and documented in `docs/PHASE_H_STEP_5_EVIDENCE_ADVISOR_BRIDGE.md`.
+
+A claim is linked to reviewed evidence only when its review ID exists, its text exactly matches the narrow reviewed claim, and its source IDs are a subset of sources assessed in that review. Citation-only claims remain unreviewed. Direct support, partial support, contradictions, non-support, mixed outcomes, missing reviews, text mismatch, and source-scope mismatch remain distinct.
+
+The research-quality gate is independent from source support. A blocked or non-passing gate prevents overall research-ready status. Caller-supplied uncertainty diagnostics are preserved as metadata, not recomputed. No semantic matching, aggregate confidence score, or inferred support is used.
+
 ## Planned continuation
-5. Evidence-to-advisor bridge with explicit unsupported/uncertain claims.
 6. Unified Phase H reporting without opaque composite scores.
 
 ## Non-goals

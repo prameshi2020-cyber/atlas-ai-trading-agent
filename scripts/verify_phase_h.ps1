@@ -17,7 +17,7 @@ if (-not $SkipFullTests) {
 }
 else {
     Write-Host 'Running focused Phase H contract and architecture regressions...'
-    & $Python -m pytest -q tests\test_research_evidence_quality.py tests\test_cross_asset_comparability.py tests\test_point_in_time_event_alignment.py tests\test_empirical_uncertainty.py tests\test_knowledge_architecture_boundary.py
+    & $Python -m pytest -q tests\test_research_evidence_quality.py tests\test_cross_asset_comparability.py tests\test_point_in_time_event_alignment.py tests\test_empirical_uncertainty.py tests\test_evidence_advisor_bridge.py tests\test_knowledge_architecture_boundary.py tests\test_knowledge_claim_support.py
     if ($LASTEXITCODE -ne 0) { throw 'Focused Phase H regression failed.' }
 }
 
