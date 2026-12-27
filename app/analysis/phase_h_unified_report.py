@@ -86,14 +86,10 @@ def build_phase_h_unified_report(component_reports: Mapping[str, Mapping[str, An
             raise TypeError(f"{name} report must be a mapping")
         clean = _validate_json_value(raw, path=name)
         statuses[name] = _component_status(name, clean)
-        if clean.get("advisory_only") is False:
-            raise ValueError(f"{name} report violates advisory_only boundary")
-        if clean.get("execution_authority") not in (None, "none"):
-            raise ValueError(f"{name} report has non-none execution authority")
         if clean.get("advisory_only") is not True:
-            warnings.append(f"{name}: advisory_only marker is absent; inspect component contract.")
+            raise ValueError(f"{name} report must explicitly declare advisory_only=True")
         if clean.get("execution_authority") != "none":
-            warnings.append(f"{name}: execution_authority marker is absent; inspect component contract.")
+            raise ValueError(f"{name} report must explicitly declare execution_authority='none'")
         sections[name] = {
             "status": statuses[name],
             "report": clean,

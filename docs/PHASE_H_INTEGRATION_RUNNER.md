@@ -56,12 +56,12 @@ The runner writes one JSON artifact atomically. The default output is `reports/r
 
 ## Component semantics
 
-- H1: `READY_FOR_HUMAN_REVIEW` or `BLOCKED`; the bridge receives `PASS` only when H1's explicit `passed` field is true.
+- H1: preserves `READY_FOR_HUMAN_REVIEW`, `BLOCKED`, `INSUFFICIENT_EVIDENCE`, and `REVIEW_REQUIRED`. The bridge receives `PASS` only for `READY_FOR_HUMAN_REVIEW`; insufficient or review-required evidence maps to `REVIEW_REQUIRED`, and blocked evidence maps to `BLOCKED`.
 - H2: convention status is preserved; exact normalized-price alignment runs only when full price history is supplied and conventions permit it.
-- H3: timeline validation and as-of alignment run only when both events and cutoffs are supplied. Otherwise status is `NOT_RUN`.
+- H3: timeline validation and as-of alignment run only when both events and cutoffs are supplied. Revision links must form a non-forking chain: a parent revision cannot have multiple distinct successors. Otherwise status is `NOT_RUN`.
 - H4: each supplied diagnostic is computed from its raw inputs. Missing inputs remain absent; uncertainty is diagnostic and never a pass/fail gate.
 - H5: uses exact review IDs, exact claim text, and the repository's reviewed source assessments. Caller-supplied uncertainty metadata is preserved without recomputation.
-- H6: a blocked component blocks the unified report; otherwise it remains `REVIEW_REQUIRED`. There is no composite score and `deployment_ready` is always false.
+- H6: every component must explicitly declare `advisory_only: true` and `execution_authority: "none"`; missing or conflicting markers fail closed. A blocked component blocks the unified report; otherwise it remains `REVIEW_REQUIRED`. There is no composite score and `deployment_ready` is always false.
 
 ## Dashboard
 
@@ -80,4 +80,4 @@ Register snapshots with `scripts/register_research_snapshot.py`, then build the 
 
     .venv\Scripts\python.exe scripts\build_phase_h_manifest.py --snapshot-registry data\research_snapshot_registry.jsonl
 
-The builder verifies the registry chain and exact BTC file match. A matching record improves local lineage traceability, but `point_in_time_verified` remains false and `source_verification` remains `unknown`; H1 remains blocked. If no exact match exists, filesystem mtime is explicitly described as unverified and is not treated as provenance.
+The builder verifies the registry chain and exact path/symbol/timeframe/hash/size matches for every selected asset. BTC's matching record supplies H1 dataset lineage; each asset's matching or unmatched registration state is also preserved in its H2 price-history provenance metadata. A matching record improves local lineage traceability, but `point_in_time_verified` remains false and `source_verification` remains `unknown`; H1 remains blocked. If no exact match exists, filesystem mtime is explicitly described as unverified and is not treated as provenance.

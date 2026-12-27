@@ -41,13 +41,14 @@ The exact bytes are stored under `data\\research_source_vintages\\objects\\<sha2
 
 ## As-of resolution
 
-Use `load_source_vintage_registry()` followed by `resolve_source_vintage_as_of(records, logical_record_id=..., decision_cutoff_utc=...)`. It selects the latest revision observed at or before the cutoff; returns `None` if none was observed; rejects timezone-naive cutoffs and ambiguous equal-time versions. A future correction is excluded from earlier cutoffs.
+Use `load_source_vintage_registry()` followed by `resolve_source_vintage_as_of(records, logical_record_id=..., decision_cutoff_utc=...)`. It selects the latest revision observed at or before the cutoff; returns `None` if none was observed; rejects timezone-naive cutoffs and any duplicate first-seen timestamps across the complete eligible history. Equivalent timezone offsets are normalized to UTC. A future correction is excluded from earlier cutoffs.
 
 ## Revision and integrity rules
 
 - A logical record's first version has no parent. Every later version must name the current latest `version_id` in `revision_of`.
 - Version records are append-only and hash-chained. The loader enforces record version 1, an exact required-field schema, identity-derived version IDs, provenance status invariants, and a content-addressed artifact path; modified/missing bytes fail closed.
 - Re-importing identical bytes and metadata is idempotent. A changed version requires explicit revision linkage.
+- Clock monotonicity and version-ID uniqueness are checked before a new content-addressed artifact is persisted, preventing validation failures from leaving unreferenced objects.
 - Hash chains are tamper-evident, not tamper-proof against an administrator able to rewrite the ledger and its history.
 - Provider labels, source version IDs, request fingerprints, and publication timestamps are declarations unless separately authenticated.
 
@@ -57,4 +58,4 @@ This is an enabling provenance primitive, not a Phase H gate override. Existing 
 
 ## Validation
 
-Focused tests cover content-addressed capture, publication-vs-observation semantics, as-of cutoff selection, future-revision exclusion, revision parent enforcement, idempotency, registry tampering, artifact tampering/missing artifacts, and timezone validation. These tests validate software behavior, not market-data authenticity or strategy performance.
+Focused tests cover content-addressed capture, publication-vs-observation semantics, as-of cutoff selection, future-revision exclusion, revision parent enforcement, idempotency, registry tampering, artifact tampering/missing artifacts, newline and blank-line handling, database-path rejection, symlink escape rejection, clock-failure artifact ordering, timezone-offset equivalence, and CLI help behavior. These tests validate software behavior, not market-data authenticity or strategy performance.

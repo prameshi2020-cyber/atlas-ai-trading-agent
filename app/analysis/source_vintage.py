@@ -8,12 +8,10 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from datetime import datetime, timezone
-import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import shutil
 import tempfile
 from typing import Any, Iterator
 
@@ -305,21 +303,6 @@ def capture_source_vintage(
                 "revision_of must equal the latest version_id for this logical_record_id "
                 f"(expected {expected_parent!r})"
             )
-        if not object_path.exists():
-            object_path.parent.mkdir(parents=True, exist_ok=True)
-            fd, temporary_name = tempfile.mkstemp(prefix="capture-", dir=object_path.parent)
-            try:
-                with os.fdopen(fd, "wb") as handle:
-                    handle.write(payload)
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                Path(temporary_name).replace(object_path)
-            finally:
-                if Path(temporary_name).exists():
-                    Path(temporary_name).unlink()
-        elif _sha256(object_path.read_bytes()) != digest:
-            raise ValueError("content-addressed artifact path already exists with different bytes")
-
         observed_dt = datetime.now(timezone.utc)
         if latest and observed_dt <= _aware_timestamp(
             latest["first_seen_at_utc"], label="latest first_seen_at_utc"
@@ -340,6 +323,23 @@ def capture_source_vintage(
         version_id = "sv-" + _sha256(_canonical(identity))[:24]
         if any(r["version_id"] == version_id for r in records):
             raise ValueError("source-vintage version ID collision or duplicate revision")
+
+        # Complete all deterministic validation before persisting a content object.
+        if not object_path.exists():
+            object_path.parent.mkdir(parents=True, exist_ok=True)
+            fd, temporary_name = tempfile.mkstemp(prefix="capture-", dir=object_path.parent)
+            try:
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(payload)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                Path(temporary_name).replace(object_path)
+            finally:
+                if Path(temporary_name).exists():
+                    Path(temporary_name).unlink()
+        elif _sha256(object_path.read_bytes()) != digest:
+            raise ValueError("content-addressed artifact path already exists with different bytes")
+
         body = {
             "record_version": 1,
             "version_id": version_id,
@@ -383,10 +383,11 @@ def resolve_source_vintage_as_of(
     if not eligible:
         return None
     eligible.sort(key=lambda item: _aware_timestamp(item["first_seen_at_utc"], label="first_seen_at_utc"))
-    if len(eligible) > 1:
-        left = _aware_timestamp(eligible[-2]["first_seen_at_utc"], label="first_seen_at_utc")
-        right = _aware_timestamp(eligible[-1]["first_seen_at_utc"], label="first_seen_at_utc")
-        if left == right:
-            raise ValueError("ambiguous source-vintage versions share the same first-seen timestamp")
+    observed_times = [
+        _aware_timestamp(item["first_seen_at_utc"], label="first_seen_at_utc")
+        for item in eligible
+    ]
+    if len(set(observed_times)) != len(observed_times):
+        raise ValueError("ambiguous source-vintage versions share the same first-seen timestamp")
     result = eligible[-1]
     return {**result, "as_of_cutoff_utc": cutoff.isoformat(), "point_in_time_verified": False}

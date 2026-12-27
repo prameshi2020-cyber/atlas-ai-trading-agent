@@ -93,6 +93,23 @@ def test_blocked_evidence_gate_blocks_unified_report_and_bridge():
     assert result["deployment_ready"] is False
 
 
+def test_nonready_evidence_statuses_never_upgrade_to_pass_in_advisor_bridge():
+    insufficient = manifest()
+    insufficient["evidence"]["outcome"]["sample_size"] = 10
+    result = build_phase_h_integration_report(insufficient, knowledge_dir=ROOT / "knowledge")
+    bridge = result["components"]["advisor_bridge"]["report"]
+    assert result["component_statuses"]["evidence_quality"] == "INSUFFICIENT_EVIDENCE"
+    assert bridge["research_gate_status"] == "REVIEW_REQUIRED"
+    assert bridge["overall_evidence_status"] != "DIRECT_SUPPORT_REVIEWED"
+
+    review_required = manifest()
+    review_required["evidence"]["design"]["preregistered"] = False
+    result = build_phase_h_integration_report(review_required, knowledge_dir=ROOT / "knowledge")
+    bridge = result["components"]["advisor_bridge"]["report"]
+    assert result["component_statuses"]["evidence_quality"] == "REVIEW_REQUIRED"
+    assert bridge["research_gate_status"] == "REVIEW_REQUIRED"
+
+
 def test_point_in_time_alignment_and_cross_asset_price_alignment_are_built_from_supplied_rows():
     data = manifest()
     symbols = ["BTCUSDT", "ETHUSDT"]

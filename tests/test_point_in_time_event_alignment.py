@@ -68,6 +68,16 @@ def test_superseded_revision_must_preexist():
     assert report.status == "BLOCKED"
 
 
+def test_revision_chain_rejects_two_children_superseding_the_same_parent():
+    report = validate_event_timeline([
+        event("r1", available=1),
+        event("r2", available=2, supersedes="r1"),
+        event("r3", available=3, supersedes="r1"),
+    ])
+    assert report.status == "BLOCKED"
+    assert any("single_successor" in item for item in report.hard_failures)
+
+
 def test_latest_available_vintage_selected_without_lookahead():
     events = [
         event("r1", available=1, value=10),

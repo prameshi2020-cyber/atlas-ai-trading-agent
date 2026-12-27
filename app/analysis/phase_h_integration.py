@@ -10,7 +10,6 @@ from dataclasses import fields
 from datetime import datetime, timezone
 import hashlib
 import json
-import math
 import os
 from pathlib import Path
 from typing import Any, TypeVar
@@ -315,7 +314,17 @@ def build_phase_h_components(
     claims = bridge_input.get("claims")
     if not isinstance(claims, list):
         raise TypeError("advisor_bridge.claims must be a JSON array")
-    gate_status = "PASS" if evidence.get("passed") is True else "BLOCKED"
+    evidence_status = evidence.get("status")
+    gate_status_by_evidence_status = {
+        "READY_FOR_HUMAN_REVIEW": "PASS",
+        "BLOCKED": "BLOCKED",
+        "INSUFFICIENT_EVIDENCE": "REVIEW_REQUIRED",
+        "REVIEW_REQUIRED": "REVIEW_REQUIRED",
+    }
+    try:
+        gate_status = gate_status_by_evidence_status[evidence_status]
+    except KeyError as exc:
+        raise ValueError(f"unsupported research evidence status: {evidence_status!r}") from exc
     root = Path(knowledge_dir) if knowledge_dir is not None else _ROOT / "knowledge"
     reviews, entries, sources = _load_knowledge(root)
     bridge = build_evidence_advisor_bridge(

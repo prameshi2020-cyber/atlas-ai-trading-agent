@@ -88,15 +88,19 @@ def test_non_finite_and_non_json_values_are_rejected():
         build_phase_h_unified_report(reports)
 
 
-def test_authority_boundary_is_enforced_and_missing_markers_warn():
+def test_authority_boundary_is_enforced_and_missing_markers_fail_closed():
     reports = fixture_reports()
     reports["advisor_bridge"]["execution_authority"] = "orders"
-    with pytest.raises(ValueError, match="execution authority"):
+    with pytest.raises(ValueError, match="execution_authority='none'"):
         build_phase_h_unified_report(reports)
     reports = fixture_reports()
     del reports["comparability"]["advisory_only"]
-    result = build_phase_h_unified_report(reports)
-    assert any("comparability: advisory_only marker is absent" in item for item in result["warnings"])
+    with pytest.raises(ValueError, match="advisory_only=True"):
+        build_phase_h_unified_report(reports)
+    reports = fixture_reports()
+    del reports["comparability"]["execution_authority"]
+    with pytest.raises(ValueError, match="execution_authority='none'"):
+        build_phase_h_unified_report(reports)
 
 
 def test_claim_rows_require_explicit_status():

@@ -1,9 +1,13 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
+from app.analysis import source_vintage
 from app.analysis.source_vintage import (
     capture_source_vintage,
     load_source_vintage_registry,
@@ -146,6 +150,101 @@ def test_naive_cutoff_is_rejected(tmp_path):
         resolve_source_vintage_as_of(
             [], logical_record_id="x", decision_cutoff_utc="2025-01-01T00:00:00"
         )
+
+
+def test_equivalent_non_utc_cutoff_selects_same_version(tmp_path):
+    source = tmp_path / "response.json"
+    source.write_text("payload", encoding="utf-8")
+    root, registry = tmp_path / "objects", tmp_path / "vintages.jsonl"
+    record = capture(source, root, registry)
+    observed = datetime.fromisoformat(record["first_seen_at_utc"])
+    utc_cutoff = observed.isoformat()
+    offset_cutoff = observed.astimezone(timezone(timedelta(hours=2))).isoformat()
+    assert resolve_source_vintage_as_of(
+        [record], logical_record_id=record["logical_record_id"],
+        decision_cutoff_utc=utc_cutoff,
+    )["version_id"] == record["version_id"]
+    assert resolve_source_vintage_as_of(
+        [record], logical_record_id=record["logical_record_id"],
+        decision_cutoff_utc=offset_cutoff,
+    )["version_id"] == record["version_id"]
+
+
+def test_as_of_rejects_duplicate_timestamps_anywhere_in_eligible_history():
+    records = [
+        {"logical_record_id": "x", "first_seen_at_utc": "2025-01-01T00:00:00+00:00", "version_id": "a"},
+        {"logical_record_id": "x", "first_seen_at_utc": "2025-01-01T00:00:00Z", "version_id": "b"},
+        {"logical_record_id": "x", "first_seen_at_utc": "2025-01-02T00:00:00+00:00", "version_id": "c"},
+    ]
+    with pytest.raises(ValueError, match="ambiguous source-vintage"):
+        resolve_source_vintage_as_of(
+            records, logical_record_id="x", decision_cutoff_utc="2025-01-03T00:00:00Z"
+        )
+
+
+def test_clock_validation_happens_before_new_artifact_is_persisted(tmp_path, monkeypatch):
+    source = tmp_path / "response.json"
+    source.write_text("first", encoding="utf-8")
+    root, registry = tmp_path / "objects", tmp_path / "vintages.jsonl"
+    first = capture(source, root, registry)
+    existing_objects = set((root / "objects").glob("*.bin"))
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromisoformat(first["first_seen_at_utc"])
+
+    monkeypatch.setattr(source_vintage, "datetime", FrozenDateTime)
+    source.write_text("second", encoding="utf-8")
+    with pytest.raises(ValueError, match="system clock did not advance"):
+        capture(source, root, registry, revision_of=first["version_id"])
+    assert set((root / "objects").glob("*.bin")) == existing_objects
+
+
+def test_source_vintage_registry_rejects_database_path(tmp_path):
+    with pytest.raises(ValueError, match="dedicated .jsonl"):
+        load_source_vintage_registry(tmp_path / "atlas.db")
+
+
+def test_registry_requires_newline_terminated_nonblank_records(tmp_path):
+    source = tmp_path / "response.json"
+    source.write_text("data", encoding="utf-8")
+    root, registry = tmp_path / "objects", tmp_path / "vintages.jsonl"
+    capture(source, root, registry)
+    complete = registry.read_bytes()
+    registry.write_bytes(complete.rstrip(b"\n"))
+    with pytest.raises(ValueError, match="incomplete record"):
+        load_source_vintage_registry(registry, artifact_root=root)
+    registry.write_bytes(complete + b"\n")
+    with pytest.raises(ValueError, match="blank line"):
+        load_source_vintage_registry(registry, artifact_root=root)
+
+
+def test_capture_cli_help_smoke():
+    script = Path(__file__).resolve().parents[1] / "scripts" / "capture_source_vintage.py"
+    result = subprocess.run(
+        [sys.executable, str(script), "--help"],
+        capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 0
+    assert "--logical-record-id" in result.stdout
+    assert "--artifact-root" in result.stdout
+
+
+def test_capture_rejects_symlink_escape_from_artifact_root(tmp_path):
+    source = tmp_path / "response.json"
+    source.write_text("payload", encoding="utf-8")
+    root = tmp_path / "artifact-root"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    try:
+        (root / "objects").symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("directory symlinks are unavailable on this Windows configuration")
+    with pytest.raises(ValueError, match="escapes artifact root"):
+        capture(source, root, tmp_path / "vintages.jsonl")
+    assert list(outside.iterdir()) == []
 
 
 def test_registry_requires_timezone_aware_provider_timestamp(tmp_path):

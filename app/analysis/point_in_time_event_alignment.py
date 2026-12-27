@@ -155,6 +155,7 @@ def validate_event_timeline(
             "revisions must refer to the same source, event type, event time, and unit",
         )
         revision_ids = {v.revision_id for v in ordered}
+        superseded_by: dict[str, str] = {}
         for index, vintage in enumerate(ordered):
             if vintage.supersedes_revision_id is None:
                 if index > 0:
@@ -166,12 +167,23 @@ def validate_event_timeline(
                 (candidate for candidate in ordered if candidate.revision_id == vintage.supersedes_revision_id),
                 None,
             )
+            valid_parent = (
+                prior is not None
+                and prior.available_at.astimezone(timezone.utc) < vintage.available_at.astimezone(timezone.utc)
+            )
             check(
                 f"{event_id}:{vintage.revision_id}:supersedes",
-                prior is not None
-                and prior.available_at.astimezone(timezone.utc) < vintage.available_at.astimezone(timezone.utc),
+                valid_parent,
                 "superseded revision must exist and have become available earlier",
             )
+            if valid_parent:
+                previous_child = superseded_by.get(vintage.supersedes_revision_id)
+                check(
+                    f"{event_id}:{vintage.revision_id}:single_successor",
+                    previous_child is None,
+                    "a revision cannot be superseded by multiple distinct revisions",
+                )
+                superseded_by[vintage.supersedes_revision_id] = vintage.revision_id
         if len(revision_ids) != len(ordered):
             check(f"{event_id}:revision_ids", False, "revision IDs must be unique within an event")
 
