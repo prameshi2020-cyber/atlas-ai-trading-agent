@@ -24,7 +24,7 @@ The source-vintage record's first_seen_at_utc is assigned by Phase J when this a
 - Recomputes the provenance identity and exact raw-response SHA-256/byte length.
 - Validates request parameters against the symbol and declared range.
 - Parses the exact raw JSON and re-derives normalized funding rows; the supplied normalized records must match.
-- Fingerprints the canonical endpoint + request parameters. Re-fetches of the same query share a logical record ID; changed response bytes must append a revision linked to the latest version.
+- Fingerprints the canonical endpoint + request parameters. Re-fetches of the same query share a logical record ID; changed response bytes are appended via `revision_of_latest=True`, resolving the latest revision atomically inside the Phase J registry lock (eliminating TOCTOU races between reading and writing).
 - Captures the exact original response bytes, not reserialized JSON.
 
 ## Example usage

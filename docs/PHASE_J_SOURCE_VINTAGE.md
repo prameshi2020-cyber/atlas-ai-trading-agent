@@ -45,8 +45,9 @@ Use `load_source_vintage_registry()` followed by `resolve_source_vintage_as_of(r
 
 ## Revision and integrity rules
 
-- A logical record's first version has no parent. Every later version must name the current latest `version_id` in `revision_of`.
-- Version records are append-only and hash-chained. The loader enforces record version 1, an exact required-field schema, identity-derived version IDs, provenance status invariants, and a content-addressed artifact path; modified/missing bytes fail closed.
+- A logical record's first version has no parent. Every later version must name the current latest `version_id` in `revision_of`, or pass `revision_of_latest=True` to resolve the latest parent atomically while holding the registry lock. Passing both `revision_of` and `revision_of_latest=True` is rejected as mutually exclusive.
+- Registry reads acquire the process lock when the ledger exists (using a non-blocking retry loop with `msvcrt.LK_NBLCK` on Windows); `capture_source_vintage()` uses an unlocked internal helper inside the write lock to avoid non-re-entrant deadlock.
+- Version records are append-only and hash-chained. The loader enforces record version 1, an exact required-field schema (plus optional paired `collector_fetched_at_utc` and `collector_timestamp_status` fields), identity-derived version IDs, provenance status invariants, and a content-addressed artifact path; modified/missing bytes fail closed.
 - Re-importing identical bytes and metadata is idempotent. A changed version requires explicit revision linkage.
 - Clock monotonicity and version-ID uniqueness are checked before a new content-addressed artifact is persisted, preventing validation failures from leaving unreferenced objects.
 - Hash chains are tamper-evident, not tamper-proof against an administrator able to rewrite the ledger and its history.
